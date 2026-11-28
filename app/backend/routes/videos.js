@@ -1,3 +1,5 @@
+const { createJsonWriter } = require('../middleware/error-handler');
+const { parseBody } = require('../utils/parsers');
 const path = require('path');
 const fs = require('fs');
 const fsp = require('fs/promises');
@@ -57,14 +59,14 @@ const FORCE_LOCAL_VIDEO = process.env.FORCE_LOCAL_VIDEO === 'true';
 const FORCE_LOCAL_VIDEO_REQUIRE_FILE = process.env.FORCE_LOCAL_VIDEO_REQUIRE_FILE === 'true';
 const LOCAL_VIDEO_INDEX_REFRESH_SEC = Number(process.env.LOCAL_VIDEO_INDEX_REFRESH_SEC || 60);
 
-const JSON_HEADERS = {
+const sendJson = createJsonWriter({
   'Content-Type': 'application/json',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
   'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,OPTIONS',
   'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
   'Pragma': 'no-cache',
   'Expires': '0'
-};
+});
 
 const WAVEFORM_CACHE_TTL_MS = 1000 * 60 * 20;
 const waveformCache = new Map();
@@ -174,25 +176,7 @@ function buildWaveformSamples(buffer, startSec, endSec, points) {
   return samples;
 }
 
-// ============================================================================
-// Helper Functions
-// ============================================================================
-
-function sendJson(res, status, payload) {
-  if (res.headersSent || res.writableEnded) {
-    console.warn('[Videos] Attempted to send response after stream closed');
-    return false;
-  }
-  res.writeHead(status, JSON_HEADERS);
-  res.end(JSON.stringify(payload));
-  return true;
-}
-
 function sendError(res, status, message) {
-  if (res.headersSent || res.writableEnded) {
-    console.warn('[Videos] Attempted to send error after stream closed');
-    return false;
-  }
   return sendJson(res, status, { code: status, message });
 }
 
@@ -255,75 +239,9 @@ function hasLocalVideoFile(video) {
   }
 }
 
-async function parseBody(req) {
-  const chunks = [];
-  for await (const chunk of req) {
-    chunks.push(chunk);
-  }
-  if (!chunks.length) {
-    console.log('[parseBody] No body chunks received');
-    return {};
-  }
-
-  const bodyString = Buffer.concat(chunks).toString();
-  const bodyLength = bodyString.length;
-  const timestamp = new Date().toISOString();
-
-  console.log('─'.repeat(80));
-  console.log(`[parseBody] ${timestamp} - Body size: ${bodyLength} bytes (${(bodyLength / 1024).toFixed(2)} KB)`);
-
-  // Preview body even on success (first 200 chars)
-  if (bodyLength > 0 && bodyLength <= 1000) {
-    console.log('[parseBody] Full body preview:', bodyString);
-  } else if (bodyLength > 0) {
-    console.log('[parseBody] Body preview (first 200 chars):', bodyString.substring(0, 200) + '...');
-  }
-
-  try {
-    const parsed = JSON.parse(bodyString);
-    console.log('[parseBody] ✓ JSON parsing successful');
-    console.log('[parseBody] Parsed keys:', Object.keys(parsed).join(', '));
-
-    // Log segments info if present
-    if (parsed.segments !== undefined) {
-      const isArray = Array.isArray(parsed.segments);
-      const segType = typeof parsed.segments;
-      console.log('[parseBody] Segments field detected:');
-      console.log('[parseBody]   - Type:', segType);
-      console.log('[parseBody]   - Is Array:', isArray);
-      if (isArray) {
-        console.log('[parseBody]   - Length:', parsed.segments.length);
-        if (parsed.segments.length > 0) {
-          console.log('[parseBody]   - First item keys:', Object.keys(parsed.segments[0] || {}).join(', '));
-          console.log('[parseBody]   - First item sample:', JSON.stringify(parsed.segments[0]).substring(0, 150));
-        } else {
-          console.warn('[parseBody]   ⚠️  WARNING: Segments array is EMPTY');
-        }
-      } else {
-        console.warn('[parseBody]   ⚠️  WARNING: Segments is NOT an array');
-      }
-    } else {
-    console.log('[parseBody] No segments field in parsed body');
-  }
-
-    console.log(`[${timestamp}] [parseBody] user=${parsed?.userId || 'unknown'} length=${bodyLength} bytes`);
-    console.log('─'.repeat(80));
-    return parsed;
-  } catch (err) {
-    console.error('═'.repeat(80));
-    console.error(`[parseBody] ✗ JSON PARSE ERROR at ${timestamp}`);
-    console.error('[parseBody] Error message:', err.message);
-    console.error('[parseBody] Error stack:', err.stack);
-    console.error('[parseBody] Body size:', bodyLength, 'bytes');
-    console.error('[parseBody] Body preview (first 500 chars):');
-    console.error(bodyString.substring(0, 500));
-    if (bodyLength > 500) {
-      console.error('[parseBody] Body preview (last 200 chars):');
-      console.error('...' + bodyString.substring(bodyLength - 200));
-    }
-    console.error('═'.repeat(80));
-    return {};
-  }
+// Existing video endpoints treat malformed JSON and JSON null as missing input.
+async function parseVideoBody(req) {
+  return (await parseBody(req, { emptyOnInvalid: true })) ?? {};
 }
 
 function parseTimestampedTranscript(raw) {
@@ -1345,7 +1263,7 @@ async function registerVideoRoutes(pathname, req, res) {
   if (pathname === '/api/video-share-requests' && req.method === 'POST') {
     try {
       const user = await authenticate(req);
-      const body = await parseBody(req);
+      const body = await parseVideoBody(req);
       const videoId = Number(body?.video_id || body?.videoId);
       const requestType = normalizeShareRequestType(body?.request_type || body?.requestType || body?.type);
       const note = typeof body?.note === 'string' ? body.note.trim().slice(0, 500) : null;
@@ -1487,7 +1405,7 @@ async function registerVideoRoutes(pathname, req, res) {
         return sendError(res, 403, 'FORBIDDEN');
       }
       const requestId = Number(reviewMatch[1]);
-      const body = await parseBody(req);
+      const body = await parseVideoBody(req);
       const status = normalizeShareRequestStatus(body?.status, null);
       const reviewNote = typeof body?.review_note === 'string'
         ? body.review_note.trim().slice(0, 500)
@@ -2083,76 +2001,8 @@ async function registerVideoRoutes(pathname, req, res) {
         console.warn('[YouTube Save] quota check warning:', e?.message || e);
       }
 
-      const body = await parseBody(req);
-      const timestamp = new Date().toISOString();
-
-      console.log('');
-      console.log('═'.repeat(80));
-      console.log(`[YouTube Save] ▶ NEW YOUTUBE VIDEO SAVE REQUEST - ${timestamp}`);
-      console.log('═'.repeat(80));
-      console.log('[YouTube Save] User ID:', user.id);
-      console.log('[YouTube Save] User tier:', uploadLimits.tier);
-      console.log('[YouTube Save] Request body keys:', Object.keys(body).join(', '));
-      console.log('─'.repeat(80));
-
-      // Video metadata
-      console.log('[YouTube Save] Video Metadata:');
-      console.log('[YouTube Save]   - youtube_video_id:', body.youtube_video_id || '❌ MISSING');
-      console.log('[YouTube Save]   - title:', body.title || '(empty)');
-      console.log('[YouTube Save]   - description length:', body.description?.length || 0, 'chars');
-      console.log('[YouTube Save]   - language:', body.language || 'en');
-      console.log('[YouTube Save]   - duration_sec:', body.duration_sec || 'N/A');
-      console.log('[YouTube Save]   - tags:', Array.isArray(body.tags) ? body.tags.join(', ') : 'none');
-      console.log('─'.repeat(80));
-
-      // Segments analysis
-      console.log('[YouTube Save] Segments Analysis:');
-      if (body.segments === undefined) {
-        console.error('[YouTube Save]   ❌ CRITICAL: segments field is UNDEFINED');
-      } else if (body.segments === null) {
-        console.error('[YouTube Save]   ❌ CRITICAL: segments field is NULL');
-      } else if (!Array.isArray(body.segments)) {
-        console.error('[YouTube Save]   ❌ CRITICAL: segments is NOT an array');
-        console.error('[YouTube Save]   - Type:', typeof body.segments);
-        console.error('[YouTube Save]   - Value:', String(body.segments).substring(0, 200));
-      } else if (body.segments.length === 0) {
-        console.error('[YouTube Save]   ⚠️  WARNING: Segments array is EMPTY (length = 0)');
-      } else {
-        console.log('[YouTube Save]   ✓ Segments is valid array');
-        console.log('[YouTube Save]   - Count:', body.segments.length);
-
-        // Analyze segment structure
-        const firstSeg = body.segments[0];
-        const lastSeg = body.segments[body.segments.length - 1];
-        const midSeg = body.segments[Math.floor(body.segments.length / 2)];
-
-        console.log('[YouTube Save]   - First segment (#0):');
-        console.log('[YouTube Save]     * Keys:', Object.keys(firstSeg || {}).join(', '));
-        console.log('[YouTube Save]     * Text length:', firstSeg?.text?.length || 0);
-        console.log('[YouTube Save]     * Start:', firstSeg?.start ?? firstSeg?.start_sec ?? 'missing');
-        console.log('[YouTube Save]     * End:', firstSeg?.end ?? firstSeg?.end_sec ?? 'missing');
-        console.log('[YouTube Save]     * Speaker:', firstSeg?.speaker || 'none');
-        console.log('[YouTube Save]     * Full object:', JSON.stringify(firstSeg).substring(0, 200));
-
-        console.log('[YouTube Save]   - Middle segment (#' + Math.floor(body.segments.length / 2) + '):');
-        console.log('[YouTube Save]     * Text length:', midSeg?.text?.length || 0);
-        console.log('[YouTube Save]     * Start:', midSeg?.start ?? midSeg?.start_sec ?? 'missing');
-        console.log('[YouTube Save]     * Full object:', JSON.stringify(midSeg).substring(0, 200));
-
-        console.log('[YouTube Save]   - Last segment (#' + (body.segments.length - 1) + '):');
-        console.log('[YouTube Save]     * Text length:', lastSeg?.text?.length || 0);
-        console.log('[YouTube Save]     * Start:', lastSeg?.start ?? lastSeg?.start_sec ?? 'missing');
-        console.log('[YouTube Save]     * End:', lastSeg?.end ?? lastSeg?.end_sec ?? 'missing');
-        console.log('[YouTube Save]     * Full object:', JSON.stringify(lastSeg).substring(0, 200));
-
-        // Count empty text segments
-        const emptyCount = body.segments.filter(s => !s?.text || s.text.trim() === '').length;
-        if (emptyCount > 0) {
-          console.warn('[YouTube Save]   ⚠️  WARNING:', emptyCount, 'segments have empty text');
-        }
-      }
-      console.log('═'.repeat(80));
-      console.log('');
+      const body = await parseVideoBody(req);
+      console.log('[YouTube Save] Submitted transcript segments:', Array.isArray(body.segments) ? body.segments.length : 0);
 
       if (!body.youtube_video_id) {
         return sendError(res, 400, 'YouTube video ID is required');
@@ -2429,7 +2279,6 @@ async function registerVideoRoutes(pathname, req, res) {
           console.log('');
           console.log('[YouTube New] ▶ Starting segment save for NEW video ID:', resource.id);
           console.log('[YouTube New] Original segments count:', body.segments.length);
-          console.log('[YouTube New] First segment sample:', JSON.stringify(body.segments[0]).substring(0, 200));
 
           // Merge segments into complete sentences (YouTube subtitles are often split mid-sentence)
           const mergedSegments = mergeSentenceSegments(body.segments);
@@ -2641,7 +2490,7 @@ async function registerVideoRoutes(pathname, req, res) {
       }
 
       const updates = {};
-      const body = await parseBody(req);
+      const body = await parseVideoBody(req);
 
       if (Object.prototype.hasOwnProperty.call(body, 'title')) {
         const rawTitle = typeof body.title === 'string' ? body.title.trim() : '';
@@ -2922,7 +2771,7 @@ async function registerVideoRoutes(pathname, req, res) {
         return sendError(res, 400, 'Invalid video ID or segment index');
       }
 
-      const body = await parseBody(req);
+      const body = await parseVideoBody(req);
       const hasText = Object.prototype.hasOwnProperty.call(body, 'text');
       const hasSpeaker = Object.prototype.hasOwnProperty.call(body, 'speaker');
 
@@ -3006,7 +2855,7 @@ async function registerVideoRoutes(pathname, req, res) {
         return sendError(res, 400, 'Invalid video ID');
       }
 
-      const body = await parseBody(req);
+      const body = await parseVideoBody(req);
       const rawFrom = typeof body.from === 'string' ? body.from.trim() : '';
       const rawTo = typeof body.to === 'string' ? body.to.trim() : '';
       if (!rawFrom || !rawTo) {
@@ -3132,7 +2981,7 @@ async function registerVideoRoutes(pathname, req, res) {
   if (pathname === '/api/practice-shares' && req.method === 'POST') {
     try {
       const user = await authenticate(req);
-      const body = await parseBody(req);
+      const body = await parseVideoBody(req);
       const videoId = Number(body?.video_id || body?.videoId);
       const speaker = String(body?.speaker || '').trim();
       const publishToCommunity = Boolean(body?.publish_to_community || body?.publishToCommunity);
@@ -3251,7 +3100,7 @@ async function registerVideoRoutes(pathname, req, res) {
         return sendError(res, 404, 'Share not found');
       }
 
-      const body = await parseBody(req);
+      const body = await parseVideoBody(req);
       const rating = body?.rating ? Number(body.rating) : null;
       const comment = body?.comment ? String(body.comment).trim() : null;
 
@@ -3382,7 +3231,7 @@ async function registerVideoRoutes(pathname, req, res) {
         return sendError(res, 404, 'Video not found');
       }
 
-      const body = await parseBody(req);
+      const body = await parseVideoBody(req);
       const segmentIndex = Number(body.segmentIndex);
       const speaker = (body.speaker || '').trim();
       const durationSec = Number(body.durationSec);
@@ -3594,7 +3443,7 @@ async function registerVideoRoutes(pathname, req, res) {
 
       await ensureVideoEditable(resource, user);
 
-      const body = await parseBody(req);
+      const body = await parseVideoBody(req);
       const language = body?.language || resource.language || 'en';
 
       await dataStore.updateVideoResourceForOwner(videoId, {
@@ -3740,7 +3589,7 @@ async function registerVideoRoutes(pathname, req, res) {
 
       await ensureVideoEditable(resource, user);
 
-      const body = await parseBody(req);
+      const body = await parseVideoBody(req);
       const transcriptTextRaw = (body?.transcript || '').trim();
       const language = (body?.language || resource.language || 'en').trim();
       const incomingSegments = Array.isArray(body?.segments) ? body.segments : null;
@@ -3905,7 +3754,7 @@ async function registerVideoRoutes(pathname, req, res) {
         return sendError(res, 403, 'ADMIN_REQUIRED');
       }
 
-      const body = await parseBody(req);
+      const body = await parseVideoBody(req);
       const updates = body.updates; // Array of { id, manual_order }
 
       if (!Array.isArray(updates) || updates.length === 0) {

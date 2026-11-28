@@ -20,7 +20,9 @@
     const CookieStore = {
         getItem: function (sKey) {
             if (!sKey) { return null; }
-            return decodeURIComponent(document.cookie.replace(new RegExp("(?:(?:^|.*;)\\s*" + encodeURIComponent(sKey).replace(/[\-\.\+\*]/g, "\\$&") + "\\s*\\=\\s*([^;]*).*$)|^.*$"), "$1")) || null;
+            try {
+                return decodeURIComponent(document.cookie.replace(new RegExp("(?:(?:^|.*;)\\s*" + encodeURIComponent(sKey).replace(/[\-\.\+\*]/g, "\\$&") + "\\s*\\=\\s*([^;]*).*$)|^.*$"), "$1")) || null;
+            } catch (_) { return null; }
         },
         setItem: function (sKey, sValue, vEnd, sPath, sDomain, bSecure) {
             if (!sKey || /^(?:expires|max\-age|path|domain|secure)$/i.test(sKey)) { return false; }
@@ -38,17 +40,23 @@
                         break;
                 }
             }
-            document.cookie = encodeURIComponent(sKey) + "=" + encodeURIComponent(sValue) + sExpires + (sDomain ? "; domain=" + sDomain : "") + (sPath ? "; path=" + sPath : "; path=/") + (bSecure ? "; secure" : "");
-            return true;
+            try {
+                document.cookie = encodeURIComponent(sKey) + "=" + encodeURIComponent(sValue) + sExpires + (sDomain ? "; domain=" + sDomain : "") + (sPath ? "; path=" + sPath : "; path=/") + (bSecure ? "; secure" : "");
+                return this.getItem(sKey) === String(sValue);
+            } catch (_) { return false; }
         },
         removeItem: function (sKey, sPath, sDomain) {
             if (!this.hasItem(sKey)) { return false; }
-            document.cookie = encodeURIComponent(sKey) + "=; expires=Thu, 01 Jan 1970 00:00:00 GMT" + (sDomain ? "; domain=" + sDomain : "") + (sPath ? "; path=" + sPath : "; path=/");
-            return true;
+            try {
+                document.cookie = encodeURIComponent(sKey) + "=; expires=Thu, 01 Jan 1970 00:00:00 GMT" + (sDomain ? "; domain=" + sDomain : "") + (sPath ? "; path=" + sPath : "; path=/");
+                return true;
+            } catch (_) { return false; }
         },
         hasItem: function (sKey) {
             if (!sKey || /^(?:expires|max\-age|path|domain|secure)$/i.test(sKey)) { return false; }
-            return (new RegExp("(?:^|;\\s*)" + encodeURIComponent(sKey).replace(/[\-\.\+\*]/g, "\\$&") + "\\s*\\=")).test(document.cookie);
+            try {
+                return (new RegExp("(?:^|;\\s*)" + encodeURIComponent(sKey).replace(/[\-\.\+\*]/g, "\\$&") + "\\s*\\=")).test(document.cookie);
+            } catch (_) { return false; }
         }
     };
 
@@ -59,17 +67,23 @@
         removeItem: function (k) { delete this._data[k]; }
     };
 
-    let useLocalStorage = isStorageAvailable('localStorage');
-    let useSessionStorage = isStorageAvailable('sessionStorage');
-    let useCookies = navigator.cookieEnabled;
+    const useLocalStorage = isStorageAvailable('localStorage');
+    const useSessionStorage = isStorageAvailable('sessionStorage');
+    const useCookies = navigator.cookieEnabled;
     let mediaClearPromise = null;
     let refreshInFlight = null;
-    let refreshPersistent = true;
+    let memoryRefresh = null;
+    let credentialRevision = 0;
+    let terminalFailure = null;
+    let authFailureHandler = null;
     const originalFetch = window.fetch ? window.fetch.bind(window) : null;
 
     const REFRESH_KEY = 'linglish_refresh_token';
+    const REFRESH_SESSION_ONLY_COOKIE = 'linglish_refresh_session_only';
     const DEVICE_KEY = 'linglish_device_id';
     const SESSION_MAX_AGE = 60 * 60 * 24 * 90;
+    const RENEWAL_MARGIN = 300;
+    const REFRESH_URL = '/auth/refresh';
 
     function clearMediaSession() {
         if (mediaClearPromise) return mediaClearPromise;
@@ -84,21 +98,6 @@
         });
         mediaClearPromise = tracked;
         return tracked;
-    }
-
-    function clearStoredTokens() {
-        if (useLocalStorage) {
-            try { localStorage.removeItem('authToken'); localStorage.removeItem('linglish_token'); } catch (e) { }
-        }
-        if (useSessionStorage) {
-            try { sessionStorage.removeItem('authToken'); sessionStorage.removeItem('linglish_token'); } catch (e) { }
-        }
-        if (useCookies) {
-            CookieStore.removeItem('authToken');
-            CookieStore.removeItem('linglish_token');
-        }
-        MemoryStore.removeItem('authToken');
-        MemoryStore.removeItem('linglish_token');
     }
 
     function storageGet(type, key) {
@@ -130,9 +129,17 @@
         }
     }
 
-    function tokenSubject(token) {
+    function accessIdentity(token) {
         const payload = decodeJwtPayload(token);
-        return payload && payload.sub != null ? String(payload.sub) : null;
+        if (payload?.sub == null) return null;
+        return {
+            id: String(payload.sub),
+            isGuest: /^guest_[a-z0-9]+@temp\.linglish\.local$/i.test(String(payload.email || '')),
+        };
+    }
+
+    function tokenSubject(token) {
+        return accessIdentity(token)?.id ?? null;
     }
 
     function accessExpired(token) {
@@ -147,49 +154,120 @@
         return payload.exp - Math.floor(Date.now() / 1000);
     }
 
+    // Old clients read both aliases. This ordering is shared by startup,
+    // normal reads, account switching and logout.
+    const ACCESS_KEYS = ['authToken', 'linglish_token'];
+
+    function webAccessStore(name, type, remember) {
+        return {
+            name,
+            remember,
+            read: key => storageGet(type, key),
+            write: (key, value) => storageSet(type, key, value),
+            remove: key => storageRemove(type, key),
+        };
+    }
+
+    const accessStores = [
+        useLocalStorage && webAccessStore('local', 'localStorage', true),
+        useSessionStorage && webAccessStore('session', 'sessionStorage', false),
+        useCookies && {
+            name: 'cookie',
+            read: key => CookieStore.getItem(key),
+            write: (key, value, remember) => CookieStore.setItem(key, value, remember ? SESSION_MAX_AGE : null),
+            remove: key => CookieStore.removeItem(key),
+        },
+        {
+            name: 'memory',
+            read: key => MemoryStore.getItem(key),
+            write: (key, value) => { MemoryStore.setItem(key, value); return true; },
+            remove: key => MemoryStore.removeItem(key),
+        },
+    ].filter(Boolean);
+
+    function readStoredAccess(store) {
+        return store.read(ACCESS_KEYS[0]) || store.read(ACCESS_KEYS[1]);
+    }
+
+    function clearAccessStore(store) {
+        for (const key of ACCESS_KEYS) store.remove(key);
+    }
+
+    function clearStoredTokens() {
+        for (const store of accessStores) clearAccessStore(store);
+    }
+
     function readRawAccess() {
-        const tiers = [];
-        if (useLocalStorage) tiers.push(storageGet('localStorage', 'authToken') || storageGet('localStorage', 'linglish_token'));
-        if (useSessionStorage) tiers.push(storageGet('sessionStorage', 'authToken') || storageGet('sessionStorage', 'linglish_token'));
-        if (useCookies) tiers.push(CookieStore.getItem('authToken') || CookieStore.getItem('linglish_token'));
-        tiers.push(MemoryStore.getItem('authToken') || MemoryStore.getItem('linglish_token'));
-        for (let i = 0; i < tiers.length; i += 1) {
-            if (usable(tiers[i])) return tiers[i];
+        for (const store of accessStores) {
+            const token = readStoredAccess(store);
+            if (usable(token)) return token;
         }
         return null;
     }
 
+    function persistAccess(token, remember) {
+        for (const [index, store] of accessStores.entries()) {
+            if (store.remember !== undefined && store.remember !== Boolean(remember)) continue;
+            try {
+                if (ACCESS_KEYS.every(key => store.write(key, token, remember))) {
+                    for (const shadowing of accessStores.slice(0, index)) clearAccessStore(shadowing);
+                    return true;
+                }
+            } catch (error) {
+                console.warn('[AuthManager] Access storage failed in ' + store.name, error.message);
+            }
+        }
+        return false;
+    }
+
+    function persistSession(token, remember, refresh, deviceId) {
+        if (!persistAccess(token, remember)) return false;
+        if (refresh) writeRefresh(refresh, Boolean(remember));
+        if (deviceId) writeDeviceId(deviceId);
+        return true;
+    }
+
     function writeRefresh(token, remember) {
         if (!usable(token)) return;
-        refreshPersistent = remember !== false;
-        storageRemove('localStorage', REFRESH_KEY);
-        storageRemove('sessionStorage', REFRESH_KEY);
+        clearRefresh();
+        if (remember && useLocalStorage && storageSet('localStorage', REFRESH_KEY, token)) return;
+        if (!remember && useSessionStorage && storageSet('sessionStorage', REFRESH_KEY, token)) return;
+        if (useCookies && writeRefreshCookie(token, remember)) return;
+        if (remember && !useLocalStorage && useSessionStorage && storageSet('sessionStorage', REFRESH_KEY, token)) return;
+        memoryRefresh = { token, remember };
+    }
+
+    function writeRefreshCookie(token, remember) {
+        if (remember) return CookieStore.setItem(REFRESH_KEY, token, SESSION_MAX_AGE);
+        const sessionId = decodeJwtPayload(token)?.sid;
+        if (typeof sessionId !== 'string' || !sessionId
+            || !CookieStore.setItem(REFRESH_SESSION_ONLY_COOKIE, sessionId)) return false;
+        if (CookieStore.setItem(REFRESH_KEY, token)
+            && CookieStore.getItem(REFRESH_SESSION_ONLY_COOKIE) === sessionId) return true;
         CookieStore.removeItem(REFRESH_KEY);
-        MemoryStore.removeItem(REFRESH_KEY);
-        if (refreshPersistent && useLocalStorage && storageSet('localStorage', REFRESH_KEY, token)) return;
-        if (!refreshPersistent && useSessionStorage && storageSet('sessionStorage', REFRESH_KEY, token)) return;
-        if (useCookies && CookieStore.setItem(REFRESH_KEY, token, refreshPersistent ? SESSION_MAX_AGE : null)) return;
-        if (refreshPersistent && useLocalStorage === false && useSessionStorage && storageSet('sessionStorage', REFRESH_KEY, token)) return;
-        MemoryStore.setItem(REFRESH_KEY, token);
+        CookieStore.removeItem(REFRESH_SESSION_ONLY_COOKIE);
+        return false;
     }
 
     function readRefresh() {
         const local = useLocalStorage ? storageGet('localStorage', REFRESH_KEY) : null;
-        if (usable(local)) { refreshPersistent = true; return local; }
+        if (usable(local)) return { token: local, remember: true };
         const session = useSessionStorage ? storageGet('sessionStorage', REFRESH_KEY) : null;
-        if (usable(session)) { refreshPersistent = false; return session; }
+        if (usable(session)) return { token: session, remember: false };
         const cookie = useCookies ? CookieStore.getItem(REFRESH_KEY) : null;
-        if (usable(cookie)) { refreshPersistent = true; return cookie; }
-        const memory = MemoryStore.getItem(REFRESH_KEY);
-        if (usable(memory)) return memory;
-        return null;
+        if (usable(cookie)) {
+            const temporarySession = CookieStore.getItem(REFRESH_SESSION_ONLY_COOKIE);
+            return { token: cookie, remember: !temporarySession || decodeJwtPayload(cookie)?.sid !== temporarySession };
+        }
+        return memoryRefresh;
     }
 
     function clearRefresh() {
         storageRemove('localStorage', REFRESH_KEY);
         storageRemove('sessionStorage', REFRESH_KEY);
         CookieStore.removeItem(REFRESH_KEY);
-        MemoryStore.removeItem(REFRESH_KEY);
+        CookieStore.removeItem(REFRESH_SESSION_ONLY_COOKIE);
+        memoryRefresh = null;
     }
 
     function writeDeviceId(id) {
@@ -199,9 +277,12 @@
         }
     }
 
-    function getDeviceId() {
-        const existing = (useLocalStorage && storageGet('localStorage', DEVICE_KEY)) || MemoryStore.getItem(DEVICE_KEY);
-        if (usable(existing) && /^[A-Za-z0-9_-]{16,80}$/.test(existing)) return existing;
+    function getDeviceId(refreshToken = readRefresh()?.token) {
+        const saved = useLocalStorage && storageGet('localStorage', DEVICE_KEY);
+        const issued = decodeJwtPayload(refreshToken)?.did;
+        const cached = MemoryStore.getItem(DEVICE_KEY);
+        const device = [saved, issued, cached].find(value => typeof value === 'string' && /^[A-Za-z0-9_-]{16,80}$/.test(value));
+        if (device) return device;
         const bytes = new Uint8Array(16);
         if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
             window.crypto.getRandomValues(bytes);
@@ -220,142 +301,109 @@
         return '';
     }
 
-    function isSessionEndpoint(url) {
-        return /\/auth\/(login|register|guest|refresh|oauth\/session)(?:\?|$)/.test(url);
+    function isSessionEndpoint(pathname) {
+        return /\/auth\/(?:login|register|guest|refresh|oauth\/session)$/.test(pathname);
     }
 
-    function headerHasAuth(headers) {
-        if (!headers) return false;
-        if (typeof headers.get === 'function') {
-            return Boolean(headers.get('Authorization') || headers.get('authorization'));
+    function requestAccess(input, init) {
+        try {
+            const headers = new Headers(init?.headers ?? input?.headers);
+            const auth = headers.get('Authorization') || '';
+            return auth.match(/^Bearer\s+(\S+)$/i)?.[1] || null;
+        } catch (_) {
+            return null;
         }
-        return Boolean(headers.Authorization || headers.authorization);
     }
 
-    function captureIssuedSession(response) {
-        if (!response || typeof response.clone !== 'function') return;
-        response.clone().json().then(function (data) {
-            if (!data || typeof data !== 'object') return;
-            if (data.device_id) writeDeviceId(data.device_id);
-            if (data.refresh_token) writeRefresh(data.refresh_token, true);
-        }).catch(function () { });
+    function sameAccessSession(sent, current) {
+        if (!sent || !current) return false;
+        if (sent === current) return true;
+        const before = decodeJwtPayload(sent);
+        const after = decodeJwtPayload(current);
+        return before?.sub != null && after?.sub != null
+            && String(before.sub) === String(after.sub) && before.sid === after.sid;
     }
 
-    function clearLocalCredentials() {
-        clearStoredTokens();
-        clearRefresh();
+    function conflictsWithSession(firstToken, secondToken) {
+        const first = decodeJwtPayload(firstToken);
+        const second = decodeJwtPayload(secondToken);
+        return (first?.sub != null && second?.sub != null && String(first.sub) !== String(second.sub))
+            || (first?.sid != null && second?.sid != null && first.sid !== second.sid);
+    }
+
+    function startCredentialChange() {
+        refreshInFlight = null;
+        terminalFailure = null;
+        return ++credentialRevision;
+    }
+
+    function clearSessionPreferences() {
         try { localStorage.removeItem('linglish_stage_type_scale'); } catch (_) { }
         try { sessionStorage.removeItem('linglish_stage_type_scale'); } catch (_) { }
     }
 
+    function clearLocalCredentials() {
+        startCredentialChange();
+        clearStoredTokens();
+        clearRefresh();
+        clearSessionPreferences();
+    }
+
     console.log(`[AuthManager] Storage Status: LS=${useLocalStorage}, SS=${useSessionStorage}, Cookies=${useCookies}`);
 
+    async function installAccess(token, remember, revision, { issued, resetLocal = false } = {}) {
+        const previousToken = readRawAccess();
+        const previousSub = tokenSubject(previousToken);
+        const nextSub = tokenSubject(token);
+        const accountChanged = previousSub && nextSub && previousSub !== nextSub;
+        if (issued || (previousToken && previousToken !== token)) clearStoredTokens();
+        if (issued) clearRefresh();
+        if (resetLocal) clearSessionPreferences();
+
+        if (resetLocal || accountChanged) await clearMediaSession();
+        else if (mediaClearPromise) await mediaClearPromise;
+
+        // Explicit login cleared the previous stores. A later tab may have
+        // installed its own session while this page was waiting on media.
+        if (revision !== credentialRevision || (issued && (readRawAccess() || readRefresh()))) return false;
+        const refresh = issued ? issued.refresh_token : readRefresh()?.token;
+        return persistSession(token, remember, refresh, issued?.device_id);
+    }
+
     const AuthManager = {
+        setAuthFailureHandler: function (handler) {
+            authFailureHandler = typeof handler === 'function' ? handler : null;
+        },
+
         setToken: async function (token, remember) {
             if (!token) {
                 console.warn('[AuthManager] setToken: no token provided');
                 return false;
             }
 
-            const previousToken = readRawAccess();
-            if (previousToken && previousToken !== token) {
-                const previousSub = tokenSubject(previousToken);
-                const nextSub = tokenSubject(token);
-                clearStoredTokens();
-                if (previousSub && nextSub && previousSub !== nextSub) {
-                    await clearMediaSession();
-                }
-            } else if (mediaClearPromise) {
-                await mediaClearPromise;
-            }
-
-            const refresh = readRefresh();
-            if (refresh) writeRefresh(refresh, !!remember);
-
-            if (remember && useLocalStorage) {
-                try {
-                    localStorage.setItem('authToken', token);
-                    localStorage.setItem('linglish_token', token);
-                    return true;
-                } catch (e) {
-                    console.warn('[AuthManager] localStorage failed:', e.message);
-                }
-            } else if (!remember && useSessionStorage) {
-                try {
-                    sessionStorage.setItem('authToken', token);
-                    sessionStorage.setItem('linglish_token', token);
-                    return true;
-                } catch (e) {
-                    console.warn('[AuthManager] sessionStorage failed:', e.message);
-                }
-            }
-
-            if (useCookies) {
-                try {
-                    const expires = remember ? SESSION_MAX_AGE : null;
-                    CookieStore.setItem('authToken', token, expires);
-                    CookieStore.setItem('linglish_token', token, expires);
-                    return true;
-                } catch (e) {
-                    console.warn('[AuthManager] Cookie storage failed:', e.message);
-                }
-            }
-
-            MemoryStore.setItem('authToken', token);
-            MemoryStore.setItem('linglish_token', token);
-            return true;
+            return installAccess(token, remember, startCredentialChange());
         },
 
-        storeAccess: function (token, remember) {
-            if (!token) return false;
-            const refresh = readRefresh();
-            if (refresh) writeRefresh(refresh, !!remember);
-            if (remember && useLocalStorage && storageSet('localStorage', 'authToken', token) && storageSet('localStorage', 'linglish_token', token)) {
-                return true;
-            }
-            if (!remember && useSessionStorage && storageSet('sessionStorage', 'authToken', token) && storageSet('sessionStorage', 'linglish_token', token)) {
-                return true;
-            }
-            if (useCookies && CookieStore.setItem('authToken', token, remember ? SESSION_MAX_AGE : null)) {
-                CookieStore.setItem('linglish_token', token, remember ? SESSION_MAX_AGE : null);
-                return true;
-            }
-            MemoryStore.setItem('authToken', token);
-            MemoryStore.setItem('linglish_token', token);
-            return true;
-        },
-
-        saveLogin: async function (payload, remember) {
+        saveLogin: async function (payload, remember, { resetLocal = false } = {}) {
             const data = payload || {};
-            if (data.device_id) writeDeviceId(data.device_id);
-            if (data.refresh_token) writeRefresh(data.refresh_token, remember !== false);
             const token = data.access_token || data.token || data.accessToken;
-            if (!token) return false;
-            return this.setToken(token, remember !== false);
+            if (typeof token !== 'string' || !usable(token)) return false;
+            return installAccess(token, remember !== false, startCredentialChange(), { issued: data, resetLocal });
         },
 
         getToken: function () {
             const refresh = readRefresh();
-            const tiers = [
-                { name: 'local', read: function () { return useLocalStorage ? (storageGet('localStorage', 'authToken') || storageGet('localStorage', 'linglish_token')) : null; }, clear: function () { storageRemove('localStorage', 'authToken'); storageRemove('localStorage', 'linglish_token'); } },
-                { name: 'session', read: function () { return useSessionStorage ? (storageGet('sessionStorage', 'authToken') || storageGet('sessionStorage', 'linglish_token')) : null; }, clear: function () { storageRemove('sessionStorage', 'authToken'); storageRemove('sessionStorage', 'linglish_token'); } },
-                { name: 'cookie', read: function () { return useCookies ? (CookieStore.getItem('authToken') || CookieStore.getItem('linglish_token')) : null; }, clear: function () { CookieStore.removeItem('authToken'); CookieStore.removeItem('linglish_token'); } },
-                { name: 'memory', read: function () { return MemoryStore.getItem('authToken') || MemoryStore.getItem('linglish_token'); }, clear: function () { MemoryStore.removeItem('authToken'); MemoryStore.removeItem('linglish_token'); } }
-            ];
-
             let stale = null;
-            for (let i = 0; i < tiers.length; i += 1) {
-                const token = tiers[i].read();
+            for (const store of accessStores) {
+                const token = readStoredAccess(store);
                 if (!usable(token)) continue;
-                const payload = decodeJwtPayload(token);
-                if (!payload) return token;
-                if (typeof payload.exp === 'number' && payload.exp < Math.floor(Date.now() / 1000)) {
+                if (accessExpired(token)) {
                     if (refresh) {
                         stale = stale || token;
                         continue;
                     }
-                    console.warn('[AuthManager] Access credential expired in ' + tiers[i].name + ', removing that copy');
-                    tiers[i].clear();
+                    console.warn('[AuthManager] Access credential expired in ' + store.name + ', removing that copy');
+                    clearAccessStore(store);
                     continue;
                 }
                 return token;
@@ -365,6 +413,24 @@
                 return stale;
             }
             return null;
+        },
+
+        getAccessIdentity: accessIdentity,
+
+        getTokenForSession: function (owner) {
+            if (!owner) return null;
+            const current = this.getToken();
+            return sameAccessSession(owner, current) ? current : null;
+        },
+
+        discardRejectedAccess: function (sent, status, data) {
+            const current = readRawAccess();
+            // A managed replay may observe a ban after rotating the access value.
+            const banned = status === 403 && isBanned(data) && sameAccessSession(sent, current);
+            const unrenewable = status === 401 && sent && sent === current && !readRefresh();
+            if (banned || unrenewable) {
+                return this.clearToken({ skipRevoke: true });
+            }
         },
 
         isTokenExpired: function (token) {
@@ -378,7 +444,7 @@
         },
 
         clearToken: function (options) {
-            const refresh = readRefresh();
+            const refresh = readRefresh()?.token;
             const access = readRawAccess();
             clearLocalCredentials();
             const jobs = [];
@@ -389,7 +455,7 @@
                     method: 'POST',
                     credentials: 'same-origin',
                     headers: headers,
-                    body: JSON.stringify({ refresh_token: refresh || undefined, device_id: getDeviceId() }),
+                    body: JSON.stringify({ refresh_token: refresh || undefined, device_id: getDeviceId(refresh) }),
                 }).catch(function () { }));
             }
             if (!(options && options.skipMediaSession)) jobs.push(clearMediaSession());
@@ -411,8 +477,8 @@
             const force = Boolean(options && options.force);
             if (refreshInFlight) return refreshInFlight;
             const current = readRawAccess();
-            if (!force && current && accessSecondsLeft(current) > 300) return Promise.resolve(current);
-            const run = refreshAccess({ force: force });
+            if (!force && current && accessSecondsLeft(current) > RENEWAL_MARGIN) return Promise.resolve(current);
+            const run = refreshAccess();
             const tracked = run.finally(function () {
                 if (refreshInFlight === tracked) refreshInFlight = null;
             });
@@ -459,57 +525,127 @@
         }
     };
 
-    async function refreshAccess(options) {
+    function readRenewalAttempt() {
         const refresh = readRefresh();
-        const current = readRawAccess();
-        const force = Boolean(options && options.force);
-        if (!refresh || !originalFetch) {
-            return current && !accessExpired(current) ? current : null;
+        return { refresh: refresh?.token, current: readRawAccess(), remember: refresh?.remember, revision: credentialRevision };
+    }
+
+    function ownsRenewalResult(attempt) {
+        if (attempt.revision !== credentialRevision || readRawAccess() !== attempt.current) return false;
+        const refresh = readRefresh();
+        return refresh?.token === attempt.refresh && refresh?.remember === attempt.remember;
+    }
+
+    function renewalRequest(refresh) {
+        const deviceId = getDeviceId(refresh);
+        return {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json', 'X-Linglish-Device': deviceId },
+            body: JSON.stringify({ refresh_token: refresh, device_id: deviceId }),
+        };
+    }
+
+    function finishRenewal(attempt, status, data) {
+        if (!ownsRenewalResult(attempt)) return null;
+        const token = data?.access_token;
+        if (status === 200 && typeof token === 'string' && usable(token)) {
+            const refresh = data.refresh_token || attempt.refresh;
+            if (conflictsWithSession(attempt.current, token) || conflictsWithSession(attempt.refresh, token)
+                || conflictsWithSession(refresh, token)) return attempt.current;
+            return persistSession(token, attempt.remember, refresh, data.device_id) ? token : null;
         }
-        if (!force && current && accessSecondsLeft(current) > 300) return current;
+        const reason = terminalRefreshReason(status, data);
+        if (reason) {
+            clearLocalCredentials();
+            terminalFailure = { revision: attempt.revision, reason };
+            return null;
+        }
+        return attempt.current;
+    }
+
+    async function refreshAccess() {
+        const attempt = readRenewalAttempt();
+        if (!attempt.refresh || !originalFetch) {
+            return attempt.current && !accessExpired(attempt.current) ? attempt.current : null;
+        }
         try {
-            const response = await originalFetch('/auth/refresh', {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-Linglish-Device': getDeviceId(),
-                },
-                body: JSON.stringify({ refresh_token: refresh, device_id: getDeviceId() }),
-            });
+            const response = await originalFetch(REFRESH_URL, renewalRequest(attempt.refresh));
             const data = await response.json().catch(function () { return {}; });
-            if (response.ok && data && data.access_token) {
-                if (data.device_id) writeDeviceId(data.device_id);
-                writeRefresh(data.refresh_token || refresh, refreshPersistent);
-                await AuthManager.setToken(data.access_token, refreshPersistent);
-                return data.access_token;
+            if (response.status === 200 && data?.access_token && mediaClearPromise) {
+                if (!ownsRenewalResult(attempt)) return null;
+                await mediaClearPromise;
             }
-            if (response.status === 401) {
-                clearLocalCredentials();
-                return null;
-            }
-            return current || null;
+            return finishRenewal(attempt, response.status, data);
         } catch (err) {
             console.warn('[AuthManager] Session refresh skipped:', err && err.message ? err.message : err);
-            return current || null;
+            return ownsRenewalResult(attempt) ? attempt.current : null;
         }
     }
 
-    function sameOriginRequest(input) {
+    function sameOriginPath(input) {
         const url = requestUrl(input);
-        if (input && !url) return false;
-        try { return new URL(url, window.location.href).origin === new URL(window.location.href).origin; }
-        catch (_) { return !url || (/^(?:\/(?!\/)|\.\.?\/)/.test(url) && !url.includes('\\')); }
+        if (input && !url) return null;
+        try {
+            const page = new URL(window.location.href);
+            const target = new URL(url, page);
+            return target.origin === page.origin ? target.pathname : null;
+        } catch (_) {
+            return /^(?:\/(?!\/)|\.\.?\/)/.test(url) && !url.includes('\\') ? url.split(/[?#]/)[0] : null;
+        }
+    }
+
+    function ignoresExpiryNotice(pathname) {
+        return /\/auth\/(?:login|register|guest|refresh|logout|password-reset|email-verification|oauth)(?:\/|$)/.test(pathname)
+            || pathname === '/track/event';
+    }
+
+    function isBanned(data) {
+        return String(data?.message || '').toUpperCase() === 'BANNED';
+    }
+
+    function terminalRefreshReason(status, data) {
+        if (status === 401) return 'expired';
+        if (status === 403 && isBanned(data)) return 'banned';
+        return null;
+    }
+
+    function ownsFailure(revision, owner) {
+        if (revision !== credentialRevision && revision !== terminalFailure?.revision) return false;
+        const current = readRawAccess() || readRefresh()?.token;
+        if (!current) return revision === terminalFailure?.revision || !owner;
+        return revision === credentialRevision && sameAccessSession(owner, current);
+    }
+
+    async function reportAuthFailure(response, pathname, revision, owner, sentAccess) {
+        if (!authFailureHandler || (response?.status !== 401 && response?.status !== 403)
+            || !ownsFailure(revision, owner)) return;
+        try {
+            if (response?.status === 403) {
+                const data = await response.clone().json();
+                if (isBanned(data) && ownsFailure(revision, owner)) {
+                    authFailureHandler('banned');
+                }
+            } else if (response?.status === 401 && !ignoresExpiryNotice(pathname) && (sentAccess || !owner)) {
+                authFailureHandler(terminalFailure?.revision === revision ? terminalFailure.reason : 'expired');
+            }
+        } catch (_) { }
     }
 
     if (originalFetch) {
         window.fetch = function (input, init) {
-            if (!sameOriginRequest(input)) return originalFetch(input, init);
+            const pathname = sameOriginPath(input);
+            if (pathname === null) return originalFetch(input, init);
+            const revision = credentialRevision;
+            const sessionRequest = isSessionEndpoint(pathname);
+            const signsOut = /\/auth\/logout$/.test(pathname);
+            const sentAccess = !sessionRequest && !signsOut ? requestAccess(input, init) : null;
+            const owner = sentAccess || (authFailureHandler ? readRawAccess() || readRefresh()?.token : null);
             let retryInput = input;
-            try { if (input && typeof input.clone === 'function') retryInput = input.clone(); } catch (_) {}
+            try { if (sentAccess && typeof input?.clone === 'function') retryInput = input.clone(); }
+            catch (_) { retryInput = null; }
 
-            const url = requestUrl(input);
-            const nextInit = isSessionEndpoint(url) || /\/auth\/logout(?:\?|$)/.test(url)
+            const nextInit = sessionRequest || signsOut
                 ? Object.assign({}, init, {
                     headers: (function () {
                         const headers = new Headers((init && init.headers) || (input && input.headers) || undefined);
@@ -518,55 +654,48 @@
                     })()
                 })
                 : init;
-            return originalFetch(input, nextInit).then(function (response) {
-                if (response && response.ok && isSessionEndpoint(url)) captureIssuedSession(response);
-                if (!response || response.status !== 401 || isSessionEndpoint(url) || /\/auth\/logout(?:\?|$)/.test(url)) {
+            return originalFetch(input, nextInit).then(async function (response) {
+                if (revision !== credentialRevision) {
+                    await reportAuthFailure(response, pathname, revision, owner, sentAccess);
                     return response;
                 }
-                if (nextInit && nextInit.__linglishRetried) return response;
-                if (!headerHasAuth(nextInit && nextInit.headers) && !headerHasAuth(init && init.headers) && !headerHasAuth(input && input.headers)) {
-                    return response;
+                const current = response?.status === 401 && sentAccess ? readRawAccess() : null;
+                if (response?.status === 401 && retryInput && sameAccessSession(sentAccess, current || readRefresh()?.token)) {
+                    const renewed = current !== sentAccess && current && !accessExpired(current)
+                        ? current : await AuthManager.ensureSession({ force: true });
+                    if (revision === credentialRevision && sameAccessSession(sentAccess, renewed)
+                        && sameAccessSession(sentAccess, readRawAccess() || readRefresh()?.token)
+                        && renewed !== sentAccess && !accessExpired(renewed)) {
+                        const headers = new Headers(init?.headers ?? input?.headers);
+                        headers.set('Authorization', 'Bearer ' + renewed);
+                        response = await originalFetch(retryInput, { ...init, headers });
+                    } else if (readRefresh()) {
+                        return response;
+                    }
                 }
-                return AuthManager.ensureSession({ force: true }).then(function (renewed) {
-                    if (!renewed) return response;
-                    const headers = new Headers((nextInit && nextInit.headers) || (init && init.headers) || (input && input.headers) || undefined);
-                    headers.set('Authorization', 'Bearer ' + renewed);
-                    const retryInit = Object.assign({}, nextInit || init, { headers: headers, __linglishRetried: true });
-                    return originalFetch(retryInput, retryInit);
-                });
+                await reportAuthFailure(response, pathname, revision, owner, sentAccess);
+                return response;
             });
         };
     }
 
     function refreshAccessBlocking() {
-        const refresh = readRefresh();
-        const current = readRawAccess();
-        if (!refresh) return current && !accessExpired(current) ? current : null;
-        if (current && accessSecondsLeft(current) > 300) return current;
-        if (typeof XMLHttpRequest !== 'function') return current || null;
+        const attempt = readRenewalAttempt();
+        if (!attempt.refresh) return attempt.current && !accessExpired(attempt.current) ? attempt.current : null;
+        if (attempt.current && accessSecondsLeft(attempt.current) > RENEWAL_MARGIN) return attempt.current;
+        if (typeof XMLHttpRequest !== 'function') return attempt.current;
         try {
+            const request = renewalRequest(attempt.refresh);
             const xhr = new XMLHttpRequest();
-            xhr.open('POST', '/auth/refresh', false);
-            xhr.setRequestHeader('Content-Type', 'application/json');
-            xhr.setRequestHeader('X-Linglish-Device', getDeviceId());
-            xhr.send(JSON.stringify({ refresh_token: refresh, device_id: getDeviceId() }));
-            if (xhr.status === 200) {
-                const data = JSON.parse(xhr.responseText || '{}');
-                if (data && data.access_token) {
-                    if (data.device_id) writeDeviceId(data.device_id);
-                    writeRefresh(data.refresh_token || refresh, refreshPersistent);
-                    AuthManager.storeAccess(data.access_token, refreshPersistent);
-                    return data.access_token;
-                }
-            }
-            if (xhr.status === 401) {
-                clearLocalCredentials();
-                return null;
-            }
+            xhr.open(request.method, REFRESH_URL, false);
+            for (const [name, value] of Object.entries(request.headers)) xhr.setRequestHeader(name, value);
+            xhr.send(request.body);
+            const data = xhr.status === 200 || xhr.status === 403 ? JSON.parse(xhr.responseText || '{}') : null;
+            return finishRenewal(attempt, xhr.status, data);
         } catch (err) {
             console.warn('[AuthManager] Session refresh skipped:', err && err.message ? err.message : err);
+            return ownsRenewalResult(attempt) ? attempt.current : null;
         }
-        return current || null;
     }
 
     const APP_VERSION = '2024.12.16.002';

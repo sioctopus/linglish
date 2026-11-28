@@ -29,74 +29,6 @@
     return '';
   })();
 
-  function persistTokenCache(token) {
-    if (!token) return;
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem('linglish_token', token);
-        localStorage.setItem('authToken', token);
-      }
-    } catch (_) { }
-    try {
-      if (typeof sessionStorage !== 'undefined') {
-        sessionStorage.setItem('linglish_token', token);
-        sessionStorage.setItem('authToken', token);
-      }
-    } catch (_) { }
-  }
-
-  function resolveExistingToken() {
-    const returnWithCache = (t) => {
-      if (!t) return null;
-      persistTokenCache(t);
-      return t;
-    };
-
-    try {
-      if (typeof localStorage !== 'undefined') {
-        const t = localStorage.getItem('linglish_token') || localStorage.getItem('authToken');
-        if (t) return returnWithCache(t);
-      }
-    } catch (_) { }
-
-    try {
-      if (typeof sessionStorage !== 'undefined') {
-        const t = sessionStorage.getItem('linglish_token') || sessionStorage.getItem('authToken');
-        if (t) return returnWithCache(t);
-      }
-    } catch (_) { }
-
-    try {
-      const am = (typeof window !== 'undefined' && window.authManager) ? window.authManager : null;
-      if (am && typeof am.getUserInfo === 'function') {
-        const info = am.getUserInfo();
-        if (info && info.token) return returnWithCache(info.token);
-      }
-      if (am && typeof am.getToken === 'function') {
-        const t = am.getToken();
-        if (t) return returnWithCache(t);
-      }
-    } catch (_) { }
-
-    try {
-      if (typeof window !== 'undefined' && window.AuthManager && typeof window.AuthManager.getToken === 'function') {
-        const t = window.AuthManager.getToken();
-        if (t) return returnWithCache(t);
-      }
-    } catch (_) { }
-
-    try {
-      if (typeof document !== 'undefined') {
-        const match = document.cookie.match(/(?:^|;\s*)(linglish_token|authToken)=([^;]+)/);
-        if (match && match[2]) {
-          return returnWithCache(decodeURIComponent(match[2]));
-        }
-      }
-    } catch (_) { }
-
-    return null;
-  }
-
   // ===== Audio Manager =====
   class AudioManager {
     constructor() {
@@ -772,17 +704,7 @@
       try {
         console.log('[ReviewManager] Loading dictionary for:', word);
 
-        const res = await fetch(`${API_BASE}/dictionary/${encodeURIComponent(word)}`, {
-          headers: { 'Authorization': `Bearer ${this.app.token}` }
-        });
-
-        if (!res.ok) {
-          console.warn('[ReviewManager] Dictionary fetch failed, status:', res.status);
-          return;
-        }
-
-        const data = await res.json();
-        const entry = data.entry;
+        const { entry } = await window.DictionaryLookup.lookupWord(word, { apiBase: API_BASE, exactLemma: true });
 
         if (entry && entry.meanings && this.definitionsEl) {
           const dictLang = this.getReviewDictLang();
@@ -797,7 +719,7 @@
             this.definitionsEl.innerHTML = html;
 
             // Attach translate button handlers
-            this.attachReviewTranslateHandlers(word);
+            window.DictionaryLookup.attachTranslateButtonHandlers(this.definitionsEl, word, null, { apiBase: API_BASE });
 
             // Attach speak button handlers
             this.definitionsEl.querySelectorAll('.dict-def-speak').forEach(btn => {
@@ -853,83 +775,6 @@
       }
     }
 
-    attachReviewTranslateHandlers(word) {
-      if (!this.definitionsEl) return;
-
-      const translateButtons = this.definitionsEl.querySelectorAll('.dict-translate-btn');
-      translateButtons.forEach(btn => {
-        // Avoid duplicate handlers
-        if (btn.dataset.handlerAttached) return;
-        btn.dataset.handlerAttached = 'true';
-
-        btn.addEventListener('click', async (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-
-          const btnWord = btn.dataset.word || word;
-          const mIdx = parseInt(btn.dataset.mIdx);
-          const dIdx = parseInt(btn.dataset.dIdx);
-          const text = btn.dataset.text;
-          const type = btn.dataset.type || 'definition';
-
-          if (!text || isNaN(mIdx) || isNaN(dIdx)) {
-            console.error('[ReviewManager] Invalid translate button data');
-            return;
-          }
-
-          console.log(`[ReviewManager] Translating ${type} [${mIdx},${dIdx}]: ${text.substring(0, 50)}`);
-
-          // Show loading state
-          btn.disabled = true;
-          const originalHTML = btn.innerHTML;
-          btn.innerHTML = '<span style="opacity:0.5;">翻译中...</span>';
-
-          try {
-            const response = await fetch(`${API_BASE}/dictionary/${encodeURIComponent(btnWord)}/translate-definition`, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${this.app.token}`
-              },
-              body: JSON.stringify({
-                meaningIndex: mIdx,
-                definitionIndex: dIdx,
-                text,
-                type
-              })
-            });
-
-            const result = await response.json();
-
-            if (!response.ok || !result.success) {
-              const errorMsg = result.message || `翻译失败: ${response.status}`;
-              console.warn(`[ReviewManager] Translation failed:`, errorMsg);
-              btn.disabled = false;
-              btn.innerHTML = `<span style="color:#ef4444;font-size:.85rem;">${errorMsg}</span>`;
-              setTimeout(() => { btn.innerHTML = originalHTML; }, 5000);
-              return;
-            }
-
-            console.log(`[ReviewManager] Translation successful:`, result.translation);
-
-            // Replace button with translation text
-            const translationDiv = document.createElement('div');
-            translationDiv.style.cssText = 'color:#64748b;font-size:.95rem;line-height:1.6;padding-left:.5rem;border-left:3px solid #e2e8f0;margin-top:.3rem;';
-            translationDiv.textContent = result.translation;
-            btn.parentNode.replaceChild(translationDiv, btn);
-
-          } catch (error) {
-            console.error('[ReviewManager] Translation failed:', error);
-            btn.disabled = false;
-            btn.innerHTML = '<span style="color:#ef4444;">翻译失败</span>';
-            setTimeout(() => { btn.innerHTML = originalHTML; }, 2000);
-          }
-        });
-      });
-
-      console.log(`[ReviewManager] Attached ${translateButtons.length} translate button handlers`);
-    }
-
     speak(text) {
       if (!text) return;
       try {
@@ -969,18 +814,7 @@
         }
 
         try {
-          // Re-fetch dictionary
-          const res = await fetch(`${API_BASE}/dictionary/${encodeURIComponent(word)}`, {
-            headers: { 'Authorization': `Bearer ${this.app.token}` }
-          });
-
-          if (!res.ok) {
-            this.reviewTranslationPollingTimer = setTimeout(poll, pollInterval);
-            return;
-          }
-
-          const data = await res.json();
-          const entry = data.entry;
+          const { entry } = await window.DictionaryLookup.lookupWord(word, { apiBase: API_BASE, exactLemma: true });
 
           if (entry && entry.meanings && this.definitionsEl) {
             const dictLang = this.getReviewDictLang();
@@ -1010,7 +844,7 @@
                 this.definitionsEl.innerHTML = html;
 
                 // Re-attach handlers
-                this.attachReviewTranslateHandlers(word);
+                window.DictionaryLookup.attachTranslateButtonHandlers(this.definitionsEl, word, null, { apiBase: API_BASE });
                 this.definitionsEl.querySelectorAll('.dict-def-speak').forEach(btn => {
                   btn.addEventListener('click', (e) => {
                     e.stopPropagation();
@@ -1375,7 +1209,7 @@
       deepCard.innerHTML = window.DeepAnalysis.renderLoading();
       const apiBase = (typeof API_BASE !== 'undefined' ? API_BASE : '') || '';
       const getHdrs = () => {
-        const tok = this.app && this.app.token ? this.app.token : (localStorage.getItem('linglish_token') || '');
+        const tok = this.app?.token || '';
         return tok ? { 'Authorization': 'Bearer ' + tok } : {};
       };
       const opts = forceRefresh ? { refresh: true } : undefined;
@@ -1423,9 +1257,6 @@
         if (response.status === 401) {
           console.warn('[VocabList] Token expired');
           this.placeholderEl.classList.add('hidden');
-          if (this.app.authManager && this.app.authManager.logout) {
-            this.app.authManager.logout();
-          }
           return;
         }
 
@@ -1642,12 +1473,6 @@
       // Save current detail word for refresh
       this.currentDetailWord = lemma;
 
-      // Clear any existing translation polling
-      if (this.translationPollingTimer) {
-        clearTimeout(this.translationPollingTimer);
-        this.translationPollingTimer = null;
-      }
-
       const detailOverlay = document.getElementById('vocab-detail-overlay');
       const detailWordEl = document.getElementById('detail-word');
       const detailTranslationEl = document.getElementById('detail-translation');
@@ -1662,7 +1487,7 @@
 
       // Silently prefetch deep analysis in background so it's instant when user switches tab
       if (window.DeepAnalysis) {
-        const _tok = this.app && this.app.token ? this.app.token : (localStorage.getItem('linglish_token') || '');
+        const _tok = this.app?.token || '';
         const _apiBase = (typeof API_BASE !== 'undefined' ? API_BASE : '') || '';
         window.DeepAnalysis.load(lemma, _apiBase, () => (_tok ? { 'Authorization': 'Bearer ' + _tok } : {}))
           .catch(() => {});
@@ -1729,19 +1554,19 @@
         }
 
         // Load dictionary data
-        if (detailDictCard && window.DictionaryUtil && window.DictionaryRender) {
-          const entry = await window.DictionaryUtil.fetchEntry(API_BASE, lemma);
-          if (entry) {
+        if (detailDictCard && window.DictionaryLookup && window.DictionaryRender) {
+          const result = await window.DictionaryLookup.lookupWord(lemma.toLowerCase(), { apiBase: API_BASE, exactLemma: true }).catch(() => null);
+          if (result?.entry) {
             const zh = item.translation || item.definitions?.zh || '';
             const dictLang = this.getDictLang();
-            detailDictCard.innerHTML = window.DictionaryRender.build(lemma, entry, zh, {
+            detailDictCard.innerHTML = window.DictionaryRender.build(lemma, result.entry, zh, {
               statusText: mapped.label,
               statusClass: mapped.className,
               langMode: dictLang
             });
 
             // Attach translate button click handlers
-            this.attachTranslateButtonHandlers(detailDictCard, lemma);
+            window.DictionaryLookup.attachTranslateButtonHandlers(detailDictCard, lemma, null, { apiBase: API_BASE });
 
             // Attach speak button click handlers
             this.attachSpeakButtonHandlers(detailDictCard, lemma);
@@ -1761,88 +1586,6 @@
         detailOverlay.hidden = true;
         document.body.classList.remove('modal-open');
       }
-    }
-
-    attachTranslateButtonHandlers(container, lemma) {
-      if (!container) return;
-
-      const translateButtons = container.querySelectorAll('.dict-translate-btn');
-      translateButtons.forEach(btn => {
-        btn.addEventListener('click', async (e) => {
-          e.preventDefault();
-          const word = btn.dataset.word || lemma;
-          const mIdx = parseInt(btn.dataset.mIdx);
-          const dIdx = parseInt(btn.dataset.dIdx);
-          const text = btn.dataset.text;
-          const type = btn.dataset.type || 'definition';
-
-          if (!text || mIdx === undefined || dIdx === undefined) {
-            console.error('[VocabList] Invalid translate button data');
-            return;
-          }
-
-          console.log(`[VocabList] Translating ${type} [${mIdx},${dIdx}]: ${text.substring(0, 50)}`);
-
-          // Show loading state
-          btn.disabled = true;
-          const originalHTML = btn.innerHTML;
-          btn.innerHTML = '<span style="opacity:0.5;">翻译中...</span>';
-
-          try {
-            const response = await fetch(`${API_BASE}/dictionary/${encodeURIComponent(word)}/translate-definition`, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${this.app.token}`
-              },
-              body: JSON.stringify({
-                meaningIndex: mIdx,
-                definitionIndex: dIdx,
-                text,
-                type
-              })
-            });
-
-            const result = await response.json();
-
-            // Check if translation was successful
-            if (!response.ok || !result.success) {
-              const errorMsg = result.message || `Translation failed: ${response.status}`;
-              console.warn(`[VocabList] Translation failed:`, errorMsg);
-
-              // Show error message in UI
-              btn.disabled = false;
-              btn.innerHTML = `<span style="color:#ef4444;font-size:.85rem;">${errorMsg}</span>`;
-
-              // Reset after 5 seconds
-              setTimeout(() => {
-                btn.innerHTML = originalHTML;
-              }, 5000);
-              return;
-            }
-
-            console.log(`[VocabList] Translation successful:`, result.translation);
-
-            // Replace button with translation text
-            const translationDiv = document.createElement('div');
-            translationDiv.style.cssText = 'color:#64748b;font-size:.95rem;line-height:1.6;padding-left:.5rem;border-left:3px solid #e2e8f0;margin-top:.3rem;';
-            translationDiv.textContent = result.translation;
-            btn.parentNode.replaceChild(translationDiv, btn);
-
-          } catch (error) {
-            console.error('[VocabList] Translation failed:', error);
-            btn.disabled = false;
-            btn.innerHTML = originalHTML;
-            // Show error message briefly
-            btn.innerHTML = '<span style="color:#ef4444;">翻译失败</span>';
-            setTimeout(() => {
-              btn.innerHTML = originalHTML;
-            }, 2000);
-          }
-        });
-      });
-
-      console.log(`[VocabList] Attached ${translateButtons.length} translate button handlers`);
     }
 
     attachSpeakButtonHandlers(container, lemma) {
@@ -1868,98 +1611,6 @@
           this.app.audioManager.speak(text, this.app.token);
         });
       });
-    }
-
-    checkIfTranslating(entry) {
-      // Check if any definition or example contains "翻译中..."
-      if (!entry || !entry.meanings) return false;
-
-      for (const meaning of entry.meanings) {
-        if (!meaning.definitions) continue;
-        for (const def of meaning.definitions) {
-          if (def.zh && def.zh.includes('翻译中')) return true;
-          if (def.exampleZh && def.exampleZh.includes('翻译中')) return true;
-          if (def.examplesZh && def.examplesZh.some(zh => zh && zh.includes('翻译中'))) return true;
-        }
-      }
-      return false;
-    }
-
-    startTranslationPolling(lemma, item, mapped) {
-      // Poll every 3 seconds, maximum 10 times (30 seconds total)
-      let pollCount = 0;
-      const maxPolls = 10;
-      const pollInterval = 3000; // 3 seconds
-
-      const poll = async () => {
-        pollCount++;
-        if (pollCount > maxPolls) {
-          console.log('[VocabList] Translation polling timeout for', lemma);
-          this.translationPollingTimer = null;
-          return;
-        }
-
-        // Check if detail is still open for this word
-        const detailOverlay = document.getElementById('vocab-detail-overlay');
-        if (!detailOverlay || detailOverlay.hidden || this.currentDetailWord !== lemma) {
-          console.log('[VocabList] Detail closed, stopping translation polling');
-          this.translationPollingTimer = null;
-          return;
-        }
-
-        try {
-          // Fetch updated dictionary entry (bypass cache)
-          const res = await fetch(`${API_BASE}/dictionary/${encodeURIComponent(lemma.toLowerCase())}?t=${Date.now()}`, {
-            headers: {
-              'Authorization': `Bearer ${this.app.token}`,
-              'Cache-Control': 'no-cache'
-            }
-          });
-
-          if (!res.ok) {
-            console.error('[VocabList] Polling fetch failed:', res.status);
-            this.translationPollingTimer = setTimeout(poll, pollInterval);
-            return;
-          }
-
-          const data = await res.json();
-          const entry = data.entry;
-
-          if (!entry) {
-            // Continue polling
-            this.translationPollingTimer = setTimeout(poll, pollInterval);
-            return;
-          }
-
-          const hasTranslating = this.checkIfTranslating(entry);
-          if (hasTranslating) {
-            // Still translating, continue polling
-            console.log(`[VocabList] Still translating (poll ${pollCount}/${maxPolls})`);
-            this.translationPollingTimer = setTimeout(poll, pollInterval);
-          } else {
-            // Translation complete, update display
-            console.log('[VocabList] Translation completed, updating display');
-            const detailDictCard = document.getElementById('detail-dict-card');
-            if (detailDictCard) {
-              const zh = item.translation || item.definitions?.zh || '';
-              const dictLang = this.getDictLang();
-              detailDictCard.innerHTML = window.DictionaryRender.build(lemma, entry, zh, {
-                statusText: mapped.label,
-                statusClass: mapped.className,
-                langMode: dictLang
-              });
-            }
-            this.translationPollingTimer = null;
-          }
-        } catch (err) {
-          console.error('[VocabList] Translation polling error:', err);
-          // Continue polling despite error
-          this.translationPollingTimer = setTimeout(poll, pollInterval);
-        }
-      };
-
-      // Start first poll
-      this.translationPollingTimer = setTimeout(poll, pollInterval);
     }
 
     escapeHtml(text) {
@@ -2110,7 +1761,6 @@
   // ===== Main App =====
   class VocabularyApp {
     constructor() {
-      this.token = null;
       this.currentTab = 'my';
       this.currentFilterState = '';
       this.hardFirstMode = false;
@@ -2122,16 +1772,11 @@
     }
 
     async init() {
-      // Get token - localStorage should be immediately available
-      this.token = this.readToken();
-
       if (!this.token) {
         console.error('[VocabApp] No token found, cannot initialize');
         console.log('[VocabApp] Please ensure you are logged in');
         return;
       }
-
-      console.log('[VocabApp] Initialized with token, length:', this.token.length);
 
       // Initialize managers
       this.listManager = new VocabularyListManager(this);
@@ -2140,7 +1785,8 @@
       console.log('[VocabApp] Managers initialized');
 
       // Initialize UI
-      await this.initUI();
+      this.initUI();
+      void this.updateUserInfo();
 
       console.log('[VocabApp] UI initialized');
 
@@ -2170,20 +1816,11 @@
       } catch (_) { }
     }
 
-    readToken() {
-      const token = resolveExistingToken();
-      if (token) {
-        console.log('[VocabApp] Token resolved for session');
-        return token;
-      }
-      console.error('[VocabApp] No token found in any source');
-      return null;
+    get token() {
+      return window.AuthManager?.getToken() || null;
     }
 
-    async initUI() {
-      // User info
-      await this.updateUserInfo();
-
+    initUI() {
       // Filter buttons
       this.bindFilterControls();
 
@@ -2222,21 +1859,15 @@
         const userNameEl = document.getElementById('mobile-user-name');
         const vipBadgeEl = document.getElementById('mobile-vip-badge');
 
-        // Safely get authManager reference
-        let authManager = null;
-        try {
-          authManager = window.authManager;
-        } catch (_) {
-          // Ignore if authManager is not accessible
-        }
-
-        if (userInfoEl && authManager && typeof authManager.isAuthenticated === 'function' && authManager.isAuthenticated()) {
+        const token = this.token;
+        if (userInfoEl && token) {
           const res = await fetch(`${API_BASE}/users/me`, {
-            headers: { 'Authorization': `Bearer ${this.token}` }
+            headers: { 'Authorization': `Bearer ${token}` }
           });
 
           if (res.ok) {
             const user = await res.json();
+            if (token !== this.token) return;
             let displayName = 'User';
             if (user.username) {
               displayName = user.username;
@@ -2397,9 +2028,7 @@
     initAttempts++;
     console.log(`[VocabApp] Initializing app... (attempt ${initAttempts})`);
 
-    // Check if token exists in any storage (authManager/localStorage/session/cookie)
-    const token = resolveExistingToken();
-    if (!token) {
+    if (!window.AuthManager?.getToken()) {
       if (initAttempts < MAX_INIT_ATTEMPTS) {
         console.log('[VocabApp] No token yet, retrying in 100ms');
         setTimeout(initApp, 100);

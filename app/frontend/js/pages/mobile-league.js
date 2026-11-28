@@ -97,11 +97,9 @@ class MobileLeaguePage {
    * 带认证的请求
    */
   async fetchWithAuth(url) {
-    const token = localStorage.getItem('linglish_token');
+    const token = window.AuthManager?.getToken();
     const response = await fetch(url, {
-      headers: {
-        'Authorization': `Bearer ${token}`
-      }
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
 
     if (!response.ok) {

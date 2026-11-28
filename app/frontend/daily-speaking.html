@@ -2193,7 +2193,7 @@
     }
   </style>
   <link rel="stylesheet" href="./styles/compact-nav.css?v=2026110301">
-  <script src="./js/auth-manager.js?v=2026103101"></script>
+  <script src="./js/auth-manager.js?v=2026112715"></script>
   <script src="./js/visitor-context.js?v=1"></script>
   <script src="./js/nav-back.js?v=1"></script>
 </head>
@@ -7874,6 +7874,7 @@
           fetch('/track/event', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            credentials: 'omit',
             body: JSON.stringify(window.LinglishVisitor.decorateEvent({
               event_name: 'starter_next_course_result',
               properties: { outcome: opened ? 'ready' : 'unavailable' },

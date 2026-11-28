@@ -64,7 +64,7 @@ async function defaultTranslate(text) {
 
 function localAnalysis(text) {
   try {
-    const analyzer = require('../../frontend/js/video-reader/sentence-analysis');
+    const analyzer = require('../../shared/learning/sentence-analysis');
     return analyzer.analyze(text);
   } catch (_) {
     return null;

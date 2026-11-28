@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { analyze } = require('../../frontend/js/video-reader/sentence-analysis');
+const { analyze } = require('../../shared/learning/sentence-analysis');
 
 test('a long sentence becomes a shorter version, a trunk, and a clause note', () => {
   const result = analyze('The word apartment actually comes from Italian and originally referred to a place that was separated from something else.');

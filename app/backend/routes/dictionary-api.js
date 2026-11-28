@@ -1,3 +1,4 @@
+const { parseRawBody } = require('../utils/parsers');
 const { sendJson, sendError, mapErrorToStatus } = require('../middleware/error-handler');
 const { authenticate } = require('../middleware/auth');
 const dictionaryService = require('../services/dictionary');
@@ -493,13 +494,7 @@ async function registerDictionaryRoutes(pathname, req, res, url) {
         const dataStore = require('../data-store');
         const userLabel = user?.username || user?.email || `user-${user?.id || 'unknown'}`;
 
-        // Parse request body
-        let body = '';
-        await new Promise((resolve, reject) => {
-          req.on('data', chunk => { body += chunk; });
-          req.on('end', resolve);
-          req.on('error', reject);
-        });
+        const body = (await parseRawBody(req)).toString('utf8');
 
         const { meaningIndex, definitionIndex, text, type = 'definition' } = JSON.parse(body);
 
@@ -660,13 +655,7 @@ async function registerDictionaryRoutes(pathname, req, res, url) {
         const user = await authenticate(req);
         const userLabel = user?.username || user?.email || `user-${user?.id || 'unknown'}`;
 
-        // Parse request body
-        let body = '';
-        await new Promise((resolve, reject) => {
-          req.on('data', chunk => { body += chunk; });
-          req.on('end', resolve);
-          req.on('error', reject);
-        });
+        const body = (await parseRawBody(req)).toString('utf8');
 
         let text = '';
         try {

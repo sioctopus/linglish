@@ -2208,58 +2208,23 @@
   </footer>
 
   <script src="./js/visitor-context.js?v=1"></script>
-  <script src="./js/auth-manager.js?v=2026103101"></script>
-  <script src="./js/first-lesson-entry.js?v=2026103001"></script>
+  <script src="./js/auth-manager.js?v=2026112715"></script>
+  <script src="./guest-check.js?v=2026112708"></script>
+  <script src="./js/first-lesson-entry.js?v=2026112714"></script>
   <script src="./js/starter-sentence.js?v=2026112702"></script>
   <script>
-    const VISITOR_ID_KEY = 'linglish_visitor_id';
     const landingParams = new URLSearchParams(window.location.search || '');
     const landingSource = landingParams.get('from') || landingParams.get('source') || 'direct';
     const landingIntent = landingParams.get('intent') || null;
 
     function readToken() {
-      const keys = ['linglish_token', 'authToken'];
-      for (const key of keys) {
-        try {
-          const value = localStorage.getItem(key);
-          if (value && value !== 'null' && value !== 'undefined') return value;
-        } catch (_) {}
-      }
-      for (const key of keys) {
-        try {
-          const value = sessionStorage.getItem(key);
-          if (value && value !== 'null' && value !== 'undefined') return value;
-        } catch (_) {}
-      }
-      return null;
-    }
-
-    function getVisitorId() {
-      try {
-        const existing = localStorage.getItem(VISITOR_ID_KEY);
-        if (existing) return existing;
-        const random = window.crypto && crypto.getRandomValues
-          ? Array.from(crypto.getRandomValues(new Uint8Array(12))).map(n => n.toString(16).padStart(2, '0')).join('')
-          : Math.random().toString(36).slice(2) + Date.now().toString(36);
-        const visitorId = `llv_${random}`;
-        localStorage.setItem(VISITOR_ID_KEY, visitorId);
-        return visitorId;
-      } catch (_) {
-        return null;
-      }
-    }
-
-    function trackingHeaders() {
-      const headers = { 'Content-Type': 'application/json' };
-      const token = readToken();
-      if (token) headers.Authorization = `Bearer ${token}`;
-      return headers;
+      return window.AuthManager?.getToken() ?? null;
     }
 
     function trackingContext(extra = {}) {
       return {
         page: 'landing',
-        visitor_id: getVisitorId(),
+        visitor_id: window.LinglishVisitor?.getId() ?? null,
         source: landingSource,
         intent: landingIntent,
         path: window.location.pathname,
@@ -2277,9 +2242,11 @@
           if (navigator.sendBeacon(url, blob)) return;
         }
       } catch (_) {}
+      const headers = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
       fetch(url, {
         method: 'POST',
-        headers: trackingHeaders(),
+        headers,
         body,
         keepalive: true,
       }).catch(() => {});
@@ -2288,7 +2255,7 @@
     function postLandingClick(name, extra = {}) {
       postTracking('/track/event', {
         event_name: 'click',
-        visitor_id: getVisitorId(),
+        visitor_id: window.LinglishVisitor?.getId() ?? null,
         properties: trackingContext({ name, ...extra }),
       });
     }
@@ -2296,7 +2263,7 @@
     function trackPageVisit() {
       postTracking('/track/page-visit', {
         page: 'landing',
-        visitor_id: getVisitorId(),
+        visitor_id: window.LinglishVisitor?.getId() ?? null,
         properties: trackingContext(),
       });
     }
@@ -2317,28 +2284,15 @@
       }
     }
 
-    function redirect(forceLogin) {
-      const token = readToken();
-      if (!forceLogin && !token && !hasCompletedOnboarding()) {
-        window.location.href = 'welcome.html?from=landing_start';
-        return;
-      }
+    function openAccountEntry() {
       if (isMobile()) {
-        window.location.href = token && !forceLogin ? 'mobile-today.html' : 'mobile-auth.html';
+        window.location.href = 'mobile-auth.html';
         return;
       }
-      if (forceLogin) {
-        const next = isMobile() ? 'mobile-today.html?from=landing_login' : 'index-desktop.html?from=landing_login';
-        if (token) {
-          window.location.href = next;
-          return;
-        }
-        window.location.href = 'desktop-auth.html?next=' + encodeURIComponent('./' + next);
-        return;
-      }
-      window.location.href = token
-        ? (isMobile() ? 'mobile-today.html?from=landing' : 'index-desktop.html?from=landing')
-        : 'index-desktop.html?from=landing';
+      const token = readToken();
+      const next = './index-desktop.html?from=landing_login';
+      window.location.href = token && !window.AuthManager.isTokenExpired(token)
+        ? next : 'desktop-auth.html?next=' + encodeURIComponent(next);
     }
 
     function startLandingFirstLesson(event, source) {
@@ -2432,7 +2386,13 @@
       try {
         const response = await fetch('/users/me', { headers: { Authorization: 'Bearer ' + token } });
         if (response.ok) user = await response.json();
+        else if (response.status === 401 || response.status === 403) {
+          await window.AuthManager.discardRejectedAccess(token, response.status, await response.json().catch(() => null));
+          return;
+        }
       } catch (_) {}
+      const current = window.AuthManager.getTokenForSession(token);
+      if (!current || window.AuthManager.isTokenExpired(current)) return;
       if (!user) {
         let email = '';
         let membershipType = '';
@@ -2440,26 +2400,25 @@
           email = localStorage.getItem('userEmail') || sessionStorage.getItem('userEmail') || '';
           membershipType = localStorage.getItem('membership_type') || '';
         } catch (_) {}
-        const payload = tokenPayload(token);
+        const payload = tokenPayload(current);
         user = { email: email || payload?.email || '', username: payload?.username || '', membership_type: membershipType };
       }
       if (user.is_guest === true || /^guest_[a-z0-9]+@temp\.linglish\.local$/i.test(String(user.email || ''))) return;
       showAccount(user);
     }
 
-    loginBtn.addEventListener('click', () => {
-      redirect(true);
-    });
+    loginBtn.addEventListener('click', openAccountEntry);
     renderLoggedInAccount();
-    document.getElementById('account-logout')?.addEventListener('click', () => {
+    document.getElementById('account-logout')?.addEventListener('click', async event => {
       if (!window.confirm('确定要退出登录吗？')) return;
-      if (window.AuthManager && typeof window.AuthManager.clearToken === 'function') {
-        window.AuthManager.clearToken();
-      }
-      ['linglish_token', 'authToken', 'is_guest', 'guest_id', 'userEmail', 'membership_type'].forEach((key) => {
+      event.currentTarget.disabled = true;
+      const signingOut = window.AuthManager?.clearToken();
+      window.GuestCheck?.clearGuestFlags();
+      ['userEmail', 'membership_type'].forEach((key) => {
         try { localStorage.removeItem(key); } catch (_) {}
         try { sessionStorage.removeItem(key); } catch (_) {}
       });
+      await signingOut;
       window.location.reload();
     });
     document.getElementById('btn-final').addEventListener('click', (event) => startLandingFirstLesson(event, 'landing_final_first_lesson'));

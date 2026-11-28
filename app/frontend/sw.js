@@ -1,4 +1,4 @@
-const VERSION = 'v1.0.9-20261030001';
+const VERSION = 'v1.0.9-20261127006';
 const CORE_CACHE = `core-${VERSION}`;
 const RUNTIME_CACHE = `rt-${VERSION}`;
 const LEGACY_PROTECTED_MEDIA_CACHES = [
@@ -20,7 +20,7 @@ const NETWORK_ONLY_PREFIXES = [
 const CORE_ASSETS = [
   './mobile-power.html',
   './mobile-styles.css?v=2026103001',
-  './shared/dictionary-util.js',
+  './shared/dictionary-lookup.js?v=2026112706',
   './manifest.json'
 ];
 

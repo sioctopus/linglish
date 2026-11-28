@@ -13,7 +13,7 @@
   <meta name="apple-mobile-web-app-title" content="Linglish">
   <link rel="stylesheet" href="/css/install-desktop.css?v=4">
   <script src="/js/install-desktop.js?v=2026103001" defer></script>
-  <script src="./js/auth-manager.js?v=2026103101"></script>
+  <script src="./js/auth-manager.js?v=2026112715"></script>
 <script src="./js/nav-back.js?v=1"></script>
   <script src="./js/storage-helper.js"></script>
   <style>
@@ -548,32 +548,19 @@
   </div>
 
   <script src="./gamification.js"></script>
-  <script type="module">
-    import { readStoredToken, readStoredEmail } from './js/app/auth.js?v=2026103001';
-
-    const API_BASE = '';
-
-    // API fetch helper
-    async function apiFetch(path, options = {}) {
-      const headers = options.headers ? { ...options.headers } : {};
-      headers['Content-Type'] = 'application/json';
-
-      const token = readStoredToken();
-      if (token) {
-        headers.Authorization = `Bearer ${token}`;
-      }
-
+  <script>
+    async function readStats(owner, path) {
+      const manager = window.AuthManager;
+      const access = manager.getTokenForSession(owner);
+      if (!access) return null;
       try {
-        const response = await fetch(`${API_BASE}${path}`, {
-          ...options,
-          headers,
-        });
-
+        const response = await fetch(path, { headers: { Authorization: 'Bearer ' + access } });
         if (response.status === 204) return null;
-        if (!response.ok) throw new Error(`Request failed: ${response.status}`);
-        return await response.json();
+        if (!response.ok) throw new Error('Request failed: ' + response.status);
+        const data = await response.json();
+        return manager.getTokenForSession(owner) ? data : null;
       } catch (err) {
-        console.warn(`[Stats] API fetch failed for ${path}:`, err);
+        console.warn('[Stats] API fetch failed for ' + path + ':', err);
         return null;
       }
     }
@@ -594,26 +581,24 @@
 
     // 获取用户信息和统计数据
     async function loadStats() {
-      const token = readStoredToken();
-      if (!token) {
+      const manager = window.AuthManager;
+      const owner = manager?.getToken();
+      if (!owner) {
         window.location.href = './index-desktop.html';
         return;
       }
 
       try {
         // 获取用户信息
-        const userRes = await apiFetch('/users/me');
-        if (userRes) {
-          const email = userRes.email || readStoredEmail() || '用户';
-          document.getElementById('profile-name').textContent = userRes.username || email;
-        }
+        const user = await readStats(owner, '/users/me');
+        if (!manager.getTokenForSession(owner)) return;
 
         // 1. Get Local Data (Gamification)
         const gamData = getGamificationData();
         const localStats = gamData?.stats || {};
 
         // 2. Get Backend Data (Training Stats)
-        const backendStats = await apiFetch('/training/stats') || {};
+        const backendStats = await readStats(owner, '/training/stats') || {};
 
         // 3. Aggregate Data
         const data = {
@@ -630,11 +615,11 @@
 
         // 4. Render UI
         requestAnimationFrame(() => {
+          if (!manager.getTokenForSession(owner)) return;
+          if (user) setText(document.getElementById('profile-name'), user.username || user.email || '用户');
           renderUserProfile(data);
           renderLearningStats(data);
         });
-
-        console.log('[Stats] Loaded data:', data);
 
       } catch (err) {
         console.error('Failed to load stats:', err);

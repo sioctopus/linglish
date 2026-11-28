@@ -1,3 +1,5 @@
+const { createJsonWriter } = require('../middleware/error-handler');
+const { parseBody } = require('../utils/parsers');
 const youtubeService = require('../services/youtube');
 const videoTranscription = require('../services/video-transcription');
 const dataStore = require('../data-store');
@@ -5,33 +7,16 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-const JSON_HEADERS = {
+const sendJson = createJsonWriter({
   'Content-Type': 'application/json',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
   'Access-Control-Allow-Methods': 'GET,POST,PUT,OPTIONS',
-};
-
-/**
- * Send JSON response
- */
-function sendJson(res, status, payload) {
-  if (res.headersSent || res.writableEnded) {
-    console.warn('[YouTube Routes] Attempted to send response after stream closed');
-    return false;
-  }
-  res.writeHead(status, JSON_HEADERS);
-  res.end(JSON.stringify(payload));
-  return true;
-}
+});
 
 /**
  * Send error response
  */
 function sendError(res, status, message) {
-  if (res.headersSent || res.writableEnded) {
-    console.warn('[YouTube Routes] Attempted to send error after stream closed');
-    return false;
-  }
   return sendJson(res, status, { success: false, error: message });
 }
 
@@ -163,22 +148,6 @@ async function fetchTranscriptWithFallback(url, videoId, language, infoForDurati
 }
 
 /**
- * Parse request body
- */
-async function parseBody(req) {
-  const chunks = [];
-  for await (const chunk of req) {
-    chunks.push(chunk);
-  }
-  if (!chunks.length) return {};
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString());
-  } catch (err) {
-    return {};
-  }
-}
-
-/**
  * Authenticate request
  */
 async function authenticate(req) {
@@ -196,7 +165,7 @@ async function authenticate(req) {
 async function getVideoInfo(req, res) {
   try {
     await authenticate(req);
-    const body = await parseBody(req);
+    const body = await parseBody(req, { emptyOnInvalid: true });
     const { url } = body;
 
     if (!url || typeof url !== 'string') {
@@ -222,7 +191,7 @@ async function getVideoInfo(req, res) {
 async function getTranscript(req, res) {
   try {
     await authenticate(req);
-    const body = await parseBody(req);
+    const body = await parseBody(req, { emptyOnInvalid: true });
     const { url, language = 'en' } = body;
 
     if (!url || typeof url !== 'string') {
@@ -282,7 +251,7 @@ async function applyAutoDifficulty(videoId, transcriptData) {
 async function importVideo(req, res) {
   try {
     const user = await authenticate(req);
-    const body = await parseBody(req);
+    const body = await parseBody(req, { emptyOnInvalid: true });
     const { url, language = 'en', mode = 'permanent' } = body;
 
     if (!url || typeof url !== 'string') {
@@ -480,7 +449,7 @@ async function importVideo(req, res) {
 async function createTempSession(req, res) {
   try {
     await authenticate(req);
-    const body = await parseBody(req);
+    const body = await parseBody(req, { emptyOnInvalid: true });
     const { url, language = 'en' } = body;
 
     if (!url || typeof url !== 'string') {

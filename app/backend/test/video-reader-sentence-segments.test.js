@@ -7,7 +7,7 @@ const {
   toDisplayedParagraphs,
   displayIndexForTime,
   findIndexByTime,
-} = require('../../frontend/js/video-reader/sentence-segments');
+} = require('../../shared/learning/sentence-segments');
 
 test('joins ASR fragments into one complete sentence', () => {
   const result = toCompleteSentences([

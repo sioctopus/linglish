@@ -1,3 +1,5 @@
+const { createJsonWriter } = require('../middleware/error-handler');
+const { parseBody } = require('../utils/parsers');
 /**
  * Vocabulary Routes Module
  * Handles all vocabulary management endpoints
@@ -259,43 +261,14 @@ function applyReviewOutcome(item, outcome) {
   };
 }
 
-// Helper: Parse JSON body from request
-async function parseBody(req) {
-  const chunks = [];
-  for await (const chunk of req) {
-    chunks.push(chunk);
-  }
-  if (!chunks.length) return {};
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  } catch (err) {
-    throw new Error('INVALID_JSON');
-  }
-}
+const sendJson = createJsonWriter({
+  'Content-Type': 'application/json',
+  'Cache-Control': 'private, no-store',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,OPTIONS',
+});
 
-// Helper: Send JSON response
-function sendJson(res, status, payload) {
-  if (res.headersSent || res.writableEnded) {
-    console.warn('[Vocabulary] Attempted to send response after stream closed');
-    return false;
-  }
-  const JSON_HEADERS = {
-    'Content-Type': 'application/json',
-    'Cache-Control': 'private, no-store',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,OPTIONS',
-  };
-  res.writeHead(status, JSON_HEADERS);
-  res.end(JSON.stringify(payload));
-  return true;
-}
-
-// Helper: Send error response
 function sendError(res, status, message) {
-  if (res.headersSent || res.writableEnded) {
-    console.warn('[Vocabulary] Attempted to send error after stream closed');
-    return false;
-  }
   return sendJson(res, status, { code: status, message });
 }
 

@@ -3,17 +3,36 @@
  */
 
 /**
- * Parse JSON request body
+ * Buffer the incoming bytes. Opt in to limits where the route defines one.
+ * Length checks never replace counting the bytes actually received.
  */
-async function parseBody(req) {
-  const chunks = [];
-  for await (const chunk of req) {
-    chunks.push(chunk);
+async function parseRawBody(req, { maxBytes = Infinity, checkContentLength = false } = {}) {
+  if (checkContentLength && Number(req.headers?.['content-length']) > maxBytes) {
+    throw new Error('BODY_TOO_LARGE');
   }
-  if (!chunks.length) return {};
+
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += bytes.length;
+    if (size > maxBytes) throw new Error('BODY_TOO_LARGE');
+    chunks.push(bytes);
+  }
+  return Buffer.concat(chunks, size);
+}
+
+/**
+ * Decode JSON after collecting the bytes, so chunk splits cannot split a character.
+ * The fallback applies to decoding only. I/O and size failures still propagate.
+ */
+async function parseBody(req, { requireBody = false, emptyOnInvalid = false, ...readOptions } = {}) {
+  const bytes = await parseRawBody(req, readOptions);
+  if (!bytes.length && !requireBody) return {};
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  } catch (err) {
+    return JSON.parse(bytes.toString('utf8'));
+  } catch {
+    if (emptyOnInvalid) return {};
     throw new Error('INVALID_JSON');
   }
 }
@@ -131,17 +150,6 @@ function parseBase64DataUrl(dataUrl) {
     throw new Error('INVALID_AUDIO_DATA');
   }
   return { mimeType, buffer };
-}
-
-/**
- * Read raw request body as a Buffer (required for Stripe webhook signature verification)
- */
-async function parseRawBody(req) {
-  const chunks = [];
-  for await (const chunk of req) {
-    chunks.push(chunk);
-  }
-  return chunks.length ? Buffer.concat(chunks) : Buffer.alloc(0);
 }
 
 module.exports = {

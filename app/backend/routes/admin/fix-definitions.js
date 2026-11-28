@@ -9,19 +9,20 @@
  * - offset: 从第几个开始（默认0）
  */
 
+const { createJsonWriter } = require('../../middleware/error-handler');
 const { pool } = require('../../data-store/core');
 const dictionary = require('../../services/dictionary');
 const { authenticate } = require('../../middleware/auth');
 const { createCurationService } = require('../../services/dictionary/curation');
 
 const curation = createCurationService();
+const writeJson = createJsonWriter();
 
 async function handleFixDefinitions(req, res) {
   try {
     const admin = await authenticate(req);
     if (!admin?.is_admin) {
-      res.writeHead(403, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ success: false, error: 'FORBIDDEN' }));
+      writeJson(res, 403, { success: false, error: 'FORBIDDEN' });
       return;
     }
     // 从query string获取参数
@@ -168,8 +169,7 @@ async function handleFixDefinitions(req, res) {
 
     console.log(`[Admin Fix] 修复完成: ${results.fixed} 成功, ${results.skipped} 跳过, ${results.failed} 失败`);
 
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({
+    writeJson(res, 200, {
       success: true,
       dry_run: dryRun,
       batch_ids: batchIds,
@@ -177,15 +177,14 @@ async function handleFixDefinitions(req, res) {
       results,
       remaining: remaining,
       nextOffset: offset + limit
-    }));
+    });
 
   } catch (err) {
     console.error('[Admin Fix] 错误:', err);
-    res.writeHead(500, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({
+    writeJson(res, 500, {
       success: false,
       error: err.message
-    }));
+    });
   }
 }
 

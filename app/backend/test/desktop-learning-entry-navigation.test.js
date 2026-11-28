@@ -8,6 +8,46 @@ const homePath = path.join(frontend, 'index-desktop.html');
 const todayPath = path.join(frontend, 'today.html');
 const { readPage } = require('./helpers/page-source');
 
+test('web entry routing and tracking load AuthManager without credential alias fallbacks', () => {
+  for (const [file, entry] of [
+    ['router.html', 'readAuthToken'],
+    ['welcome.html', 'getToken'],
+    ['index-desktop.html', 'trackEvent'],
+  ]) {
+    const html = fs.readFileSync(path.join(frontend, file), 'utf8');
+    const manager = html.search(/<script src="\.\/js\/auth-manager\.js\?v=\d+"\s*>/);
+    const consumer = html.indexOf('function ' + entry + '(');
+    assert.ok(manager >= 0 && consumer > manager, file + ' must load the session manager first');
+    assert.doesNotMatch(html, /['"](?:authToken|linglish_token|linglish_refresh_token)['"]/, file);
+  }
+});
+
+test('web entry points have no dependencies on the retired shell or practice assets', () => {
+  const retiredModules = ['api', 'auth', 'dictogloss', 'main', 'shadow-practice', 'state',
+    'stats-refresh', 'timer-432', 'ui-manager', 'vocabulary'];
+  const retired = new Set(['/app.js', ...retiredModules.map(name => '/js/app/' + name + '.js')]);
+  const retiredTrees = ['/js/practice-session/', '/css/practice-session/'];
+  for (const asset of retired) {
+    assert.equal(fs.existsSync(path.join(frontend, asset)), false, asset + ' should remain retired');
+  }
+  for (const tree of retiredTrees) {
+    assert.equal(fs.existsSync(path.join(frontend, tree)), false, tree + ' should remain retired');
+  }
+  const files = fs.readdirSync(frontend, { recursive: true, withFileTypes: true });
+  for (const file of files) {
+    if (!file.isFile() || !/\.(?:html|js|css|json|webmanifest)$/.test(file.name)) continue;
+    const filename = path.join(file.parentPath, file.name);
+    const relative = path.relative(frontend, filename).split(path.sep).join('/');
+    const source = fs.readFileSync(filename, 'utf8');
+    for (const match of source.matchAll(/["'`]((?!https?:)[^"'`\s]+\.(?:js|css))(?=[?#"'`])/g)) {
+      const address = new URL(match[1], 'https://example.invalid/' + relative);
+      if (address.origin !== 'https://example.invalid') continue;
+      const isRetired = retired.has(address.pathname) || retiredTrees.some(tree => address.pathname.startsWith(tree));
+      assert.equal(isRetired, false, relative + ' imports ' + match[1]);
+    }
+  }
+});
+
 test('home normal training stays ordinary while Today first lesson uses the focus contract', () => {
   const home = fs.readFileSync(homePath, 'utf8');
   const html = fs.readFileSync(todayPath, 'utf8');
@@ -33,32 +73,6 @@ function extractFirstLessonDecision(html) {
 
   assert.ok(helper, 'handleFirstLessonStart should exist');
   return helper[0];
-}
-
-function executeFirstLessonDecision(helper, state, token, guestCalls) {
-  const getToken = () => token;
-  const startGuestFirstLesson = (event, trigger) => {
-    guestCalls.push({ event, trigger });
-    event.preventDefault();
-  };
-  return new Function('state', 'getToken', 'startGuestFirstLesson', `${helper}; return handleFirstLessonStart;`)(
-    state,
-    getToken,
-    startGuestFirstLesson
-  );
-}
-
-function clickEvent(href) {
-  let defaultPrevented = false;
-  return {
-    currentTarget: { href },
-    preventDefault() {
-      defaultPrevented = true;
-    },
-    get defaultPrevented() {
-      return defaultPrevented;
-    },
-  };
 }
 
 test('today first lesson delegates anonymous, valid, and expired sessions to the shared entry controller', () => {

@@ -10,6 +10,12 @@ const performanceConfig = require('../config/performance');
 const { hasActivePaidEntitlement } = require('../services/entitlements');
 
 const FRONTEND_DIR = path.join(__dirname, '../../frontend');
+// Published reader URLs remain stable while the rule sources live outside the UI.
+const SHARED_LEARNING_ASSETS = new Map([
+  ['/js/video-reader/first-lesson-progress.js', path.join(__dirname, '../../shared/learning/first-lesson-progress.js')],
+  ['/js/video-reader/sentence-analysis.js', path.join(__dirname, '../../shared/learning/sentence-analysis.js')],
+  ['/js/video-reader/sentence-segments.js', path.join(__dirname, '../../shared/learning/sentence-segments.js')],
+]);
 const STATIC_DIR = path.join(__dirname, '../public');
 const VIDEO_DIR = path.join(STATIC_DIR, 'videos');
 const RECORDINGS_DIR = path.join(STATIC_DIR, 'recordings');
@@ -768,11 +774,12 @@ async function registerStaticRoutes(pathname, req, res, url) {
   if (req.method === 'GET' || req.method === 'HEAD') {
     // Normalize to prevent absolute path from escaping FRONTEND_DIR
     const rel = pathname === '/' ? 'landing.html' : pathname.replace(/^\/+/, '');
-    const filePath = path.resolve(FRONTEND_DIR, rel);
-    if (!filePath.startsWith(`${FRONTEND_DIR}${path.sep}`)) return sendError(res, 404, 'Not Found');
+    const frontendPath = path.resolve(FRONTEND_DIR, rel);
+    if (!frontendPath.startsWith(`${FRONTEND_DIR}${path.sep}`)) return sendError(res, 404, 'Not Found');
     if (rel.toLowerCase().endsWith('.html') && !INDEXABLE_FRONTEND_PAGES.has(rel)) {
       res.setHeader('X-Robots-Tag', 'noindex, follow');
     }
+    const filePath = SHARED_LEARNING_ASSETS.get(pathname) || frontendPath;
     const served = await serveStatic(res, filePath, req);
     if (!served) {
       // For non-HTML requests (JS, CSS, etc), send proper 404 without JSON

@@ -3,8 +3,8 @@ const assert = require('node:assert/strict');
 
 const dataStore = require('../data-store');
 const transcription = require('../services/video-transcription');
-const sentenceSegments = require('../../frontend/js/video-reader/sentence-segments');
-const progress = require('../../frontend/js/video-reader/first-lesson-progress');
+const sentenceSegments = require('../../shared/learning/sentence-segments');
+const progress = require('../../shared/learning/first-lesson-progress');
 
 const originals = {
   getVideoResourceById: dataStore.getVideoResourceById,

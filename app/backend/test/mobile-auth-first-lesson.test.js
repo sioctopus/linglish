@@ -37,6 +37,9 @@ function loadPage(search = '', options = {}) {
   const requests = [];
   const destinations = [];
   const timers = [];
+  const readyHandlers = [];
+  const sessionActions = [];
+  let token = options.cachedToken || null;
   const location = { href: `https://test.linglish.local/mobile-auth.html${search}`, origin: 'https://test.linglish.local', pathname: '/mobile-auth.html', search, assign: url => destinations.push(url) };
   let guestAttempts = 0;
   const sandbox = {
@@ -44,7 +47,20 @@ function loadPage(search = '', options = {}) {
     navigator: { userAgent: 'Test mobile' }, innerWidth: 390,
     console: { log() {}, warn() {}, error() {} },
     setTimeout(fn, delay) { timers.push({ fn, delay }); },
-    addEventListener() {},
+    addEventListener(name, fn) { if (name === 'DOMContentLoaded') readyHandlers.push(fn); },
+    AuthManager: {
+      ready: Promise.resolve(),
+      getToken: () => token,
+      getTokenForSession: owner => owner && owner === token ? token : null,
+      ensureSession: options.ensureSession || (async () => token),
+      isTokenExpired: options.isTokenExpired || (() => false),
+      async clearToken(settings) { sessionActions.push({ action: 'clear', ...settings }); token = null; },
+      async saveLogin(payload, remember, settings) {
+        sessionActions.push({ action: 'save', remember, refresh: payload.refresh_token, ...settings });
+        token = payload.access_token;
+        return true;
+      },
+    },
     document: {
       getElementById: id => nodes.get(id) || null,
       querySelector: selector => selector === '.guest-btn' ? guestButton : null,
@@ -60,26 +76,134 @@ function loadPage(search = '', options = {}) {
         payload = status === 200 ? { access_token: 'test.guest.token', guest_id: 'test-guest' } : { message: 'TEMPORARILY_UNAVAILABLE' };
       } else if (url === '/auth/profile') payload = { user: { id: 1 } };
       else if (url === '/video-resources?lite=1') payload = { items: [{ id: 374, status: 'ready', video_path: '/videos/374.mp4', has_subtitles: true }] };
-      else if (url === '/auth/login' || url === '/auth/register') payload = { access_token: 'test.account.token' };
+      else if (url === '/auth/login' || url === '/auth/register') {
+        if (options.waitForLogin) await options.waitForLogin;
+        status = options.authStatus || 200;
+        payload = status === 200
+          ? { access_token: 'test.account.token', refresh_token: 'fixture-issued-refresh' }
+          : { message: 'INVALID_CREDENTIALS' };
+      }
       return { ok: status < 400, status, json: async () => payload };
     },
   };
+  if (options.blockLocalStorage) {
+    Object.defineProperty(sandbox, 'localStorage', { get() { throw new Error('Local storage unavailable'); } });
+  }
   sandbox.window = sandbox;
   const context = vm.createContext(sandbox);
   for (const script of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)) {
     const source = script[1].match(/src="([^"?]+)(?:\?[^" ]*)?"/)?.[1];
-    if (source?.endsWith('/first-lesson-entry.js') && !options.missingEntry) {
-      vm.runInContext(fs.readFileSync(path.join(frontend, source), 'utf8'), context);
+    if (['./js/auth-page.js', './js/visitor-context.js', './js/onboarding-plan.js'].includes(source)
+        || (source === './js/first-lesson-entry.js' && !options.missingEntry)) {
+      vm.runInContext(fs.readFileSync(path.join(frontend, source), 'utf8'), context, { filename: source });
     } else if (!source && script[2].includes('const safeStorage =')) {
       vm.runInContext(script[2], context, { filename: 'mobile-auth.inline.js' });
     }
   }
   return {
-    nodes, requests, destinations, guestButton, location,
+    nodes, requests, destinations, guestButton, location, sessionActions,
+    async domReady() { for (const callback of readyHandlers) await callback(); },
     flushRedirects() { timers.filter(timer => timer.delay === 500).forEach(timer => timer.fn()); },
     trial() { const button = nodes.get('auth-first-lesson'); assert.ok(button, 'the first-lesson button must exist outside the auth forms'); return button; },
   };
 }
+
+test('cached login waits for renewal and keeps the form active when access remains expired', async () => {
+  let release;
+  const renewal = new Promise(resolve => { release = resolve; });
+  const page = loadPage('', {
+    cachedToken: 'test.expired.token',
+    ensureSession: () => renewal,
+    isTokenExpired: () => true,
+  });
+  const ready = page.domReady();
+  await new Promise(setImmediate);
+  const beforeRenewal = page.location.href;
+  release('test.expired.token');
+  await ready;
+  assert.equal(beforeRenewal, 'https://test.linglish.local/mobile-auth.html');
+  assert.equal(page.location.href, beforeRenewal);
+  assert.equal(page.nodes.get('login-form').classList.contains('active'), true);
+});
+
+test('a cached renewal does not redirect during a manually submitted login', async () => {
+  let releaseRenewal;
+  let releaseLogin;
+  let markRenewalStarted;
+  const renewal = new Promise(resolve => { releaseRenewal = resolve; });
+  const waitForLogin = new Promise(resolve => { releaseLogin = resolve; });
+  const renewalStarted = new Promise(resolve => { markRenewalStarted = resolve; });
+  const page = loadPage('?next=%2Fpricing.html', {
+    ensureSession() { markRenewalStarted(); return renewal; },
+    waitForLogin,
+  });
+  const ready = page.domReady();
+  await renewalStarted;
+  page.nodes.get('login-account').value = 'fixture@example.invalid';
+  page.nodes.get('login-password').value = 'fixture-password';
+  const login = page.nodes.get('login-form').fire('submit');
+  releaseRenewal('test.cached.token');
+  await ready;
+  const landing = page.location.href;
+  releaseLogin();
+  await login;
+  page.flushRedirects();
+  assert.equal(landing, 'https://test.linglish.local/mobile-auth.html?next=%2Fpricing.html');
+  assert.equal(page.location.href, '/pricing.html');
+});
+
+test('a usable cached session follows the established return path', async () => {
+  const page = loadPage('?next=%2Fpricing.html', { cachedToken: 'test.cached.token' });
+  await page.domReady();
+  assert.equal(page.location.href, '/pricing.html');
+  assert.deepEqual(page.sessionActions, []);
+});
+
+test('late cached renewal leaves a rejected password attempt on the login form', async () => {
+  let release;
+  let markRenewalStarted;
+  const renewal = new Promise(resolve => { release = resolve; });
+  const renewalStarted = new Promise(resolve => { markRenewalStarted = resolve; });
+  const page = loadPage('?next=%2Fpricing.html', {
+    ensureSession() { markRenewalStarted(); return renewal; },
+    authStatus: 401,
+  });
+  const ready = page.domReady();
+  await renewalStarted;
+  page.nodes.get('login-account').value = 'fixture@example.invalid';
+  page.nodes.get('login-password').value = 'fixture-password';
+  await page.nodes.get('login-form').fire('submit');
+  assert.equal(page.nodes.get('login-submit').disabled, false);
+  release('test.cached.token');
+  await ready;
+  page.flushRedirects();
+  assert.equal(page.location.href, 'https://test.linglish.local/mobile-auth.html?next=%2Fpricing.html');
+  assert.ok(page.nodes.get('toast').textContent);
+});
+
+test('password login with unavailable local preferences keeps the issued session and return path', async () => {
+  const page = loadPage('?next=%2Fpricing.html', { blockLocalStorage: true });
+  page.nodes.get('login-account').value = 'fixture@example.invalid';
+  page.nodes.get('login-password').value = 'fixture-password';
+  page.nodes.get('remember-me').checked = true;
+  await page.nodes.get('login-form').fire('submit');
+  page.flushRedirects();
+  assert.deepEqual(page.sessionActions, [
+    { action: 'save', remember: true, refresh: 'fixture-issued-refresh', resetLocal: true },
+  ]);
+  assert.equal(page.location.href, '/pricing.html');
+});
+
+test('credential rejection leaves session clearance to the owner', async () => {
+  const page = loadPage('', { cachedToken: 'test.existing.token', authStatus: 401 });
+  page.nodes.get('login-account').value = 'fixture@example.invalid';
+  page.nodes.get('login-password').value = 'fixture-password';
+  await page.nodes.get('login-form').fire('submit');
+  page.flushRedirects();
+  assert.deepEqual(page.sessionActions, []);
+  assert.equal(page.location.href, 'https://test.linglish.local/mobile-auth.html');
+  assert.ok(page.nodes.get('toast').textContent);
+});
 
 test('trial waits for a click and opens the built-in anonymous lesson', async () => {
   const page = loadPage('?next=%2Fpricing.html%3Fintent%3Dplans%23plans');
@@ -143,6 +267,7 @@ for (const action of ['login', 'register', 'guest']) {
       }
       page.flushRedirects();
       assert.equal(page.location.href, expected);
+      assert.equal(page.sessionActions.at(-1).remember, action === 'register');
       assert.equal(page.destinations.length, 0, 'ordinary authentication must not become a first-lesson redirect');
     });
   }

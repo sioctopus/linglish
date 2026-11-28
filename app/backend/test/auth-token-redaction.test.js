@@ -11,7 +11,8 @@ const knownLogSites = [
   'frontend/mobile-auth.html',
   'frontend/mobile-auth.js',
   'frontend/js/auth-manager.js',
-  'frontend/js/app/main.js',
+  'frontend/index-desktop.html',
+  'frontend/stats-desktop.html',
   'frontend/reader.html',
   'frontend/pdf-reader.html',
   'frontend/mobile-explore.html',
@@ -23,9 +24,6 @@ const knownLogSites = [
   'frontend/js/pages/practice-session-desktop-app.js',
   'frontend/js/pages/video-reader-desktop-app.js',
   'frontend/js/pages/daily-speaking-app.js',
-  'frontend/practice-session-refactored.html',
-  'frontend/js/practice-session/api-client.js',
-  'frontend/js/practice-session/audio-manager.js',
   'backend/middleware/auth.js',
   'backend/routes/videos.js',
   'backend/routes/static.js',
@@ -99,35 +97,37 @@ test('backend auth failures and share feedback logs expose no credential value',
 
 test('logout and account-switch paths clear the media cookie through the shared client', () => {
   const mobileManager = read('frontend/mobile-auth.js');
-  assert.match(mobileManager, /logout\(\)[\s\S]*?LinglishMediaSession[\s\S]*?clear\(/);
+  assert.match(mobileManager, /logout\(\)[\s\S]*?window\.AuthManager\?\.clearToken\(/);
 
   const authManager = read('frontend/js/auth-manager.js');
-  assert.match(authManager, /setToken[\s\S]*?clearMediaSession/);
+  assert.match(authManager, /async function installAccess[\s\S]*?clearMediaSession/);
+  assert.match(authManager, /setToken:[\s\S]*?installAccess\(/);
   assert.match(authManager, /clearToken[\s\S]*?clearMediaSession/);
 
-  const appMain = read('frontend/js/app/main.js');
-  assert.match(appMain, /logout-btn[\s\S]*?clearMediaSession/);
-  assert.match(appMain, /catch \(err\)[\s\S]*?clearMediaSession/);
+  const desktopHome = read('frontend/index-desktop.html');
+  assert.match(desktopHome, /window\.logout[\s\S]*?window\.AuthManager\?\.clearToken\(\)/);
+  assert.match(desktopHome, /window\.handleAuth[\s\S]*?manager\?\.saveLogin\(session, true\)/);
+  assert.doesNotMatch(desktopHome, /\/auth\/guest/);
+  assert.doesNotMatch(desktopHome, /caches\.keys/);
 
   const authPage = read('frontend/mobile-auth.html');
-  assert.match(authPage, /Clearing old auth data[\s\S]*?LinglishMediaSession[\s\S]*?clear\(/);
-  assert.match(authPage, /await window\.AuthManager\.clearToken\(/);
-  assert.match(authPage, /await window\.AuthManager\.setToken\(/);
+  assert.doesNotMatch(read('frontend/desktop-auth.html'), /['"](?:authToken|linglish_token|linglish_refresh_token)['"]/);
+  assert.match(authPage, /async function installLogin[\s\S]*?await manager\.saveLogin\(payload, remember, \{ resetLocal: true \}\)/);
+  assert.doesNotMatch(authPage, /['"](?:authToken|linglish_token|linglish_refresh_token)['"]/);
   assert.match(authPage, /async function handleOAuthCallback\(\)[\s\S]*?LinglishOAuthBootstrap\.ready/);
   assert.doesNotMatch(authPage, /location\.hash[\s\S]{0,500}?\.get\(['"]token['"]\)/);
   const oauthBootstrap = read('frontend/js/oauth-bootstrap.js');
-  assert.match(oauthBootstrap, /AuthManager\.setToken\(token, true\)/);
+  assert.match(oauthBootstrap, /AuthManager\?\.saveLogin\(payload, true\)/);
 
   const reader = read('frontend/js/video-reader/main.js');
   assert.match(reader, /await window\.AuthManager\.clearToken\(\)/);
   assert.doesNotMatch(reader, /\/auth\/guest/);
 
   const practice = readPage('practice-session.html');
-  assert.match(practice, /await window\.AuthManager\.clearToken\(\)/);
+  assert.match(practice, /getTokenForSession\(practiceSessionOwner\)/);
+  assert.doesNotMatch(practice, /clearAuthToken|AuthManager\.clearToken\(/);
   assert.doesNotMatch(practice, /\/auth\/guest/);
 
-  const appMainSource = read('frontend/js/app/main.js');
-  assert.doesNotMatch(appMainSource, /\/auth\/guest/);
 });
 
 test('PDF route logs only query-free request paths or anonymous error codes', () => {

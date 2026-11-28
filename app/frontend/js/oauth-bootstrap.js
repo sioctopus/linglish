@@ -28,17 +28,7 @@
   }
 
   async function persistAccountSession(payload) {
-    const token = payload && (payload.access_token || payload.token);
-    if (!token) throw new Error('OAUTH_SESSION_INVALID');
-
-    if (global.AuthManager && typeof global.AuthManager.saveLogin === 'function') {
-      await global.AuthManager.saveLogin(payload, true);
-    } else if (global.AuthManager && typeof global.AuthManager.setToken === 'function') {
-      await global.AuthManager.setToken(token, true);
-    } else {
-      writeStorage(global.localStorage, 'linglish_token', token);
-      writeStorage(global.localStorage, 'authToken', token);
-    }
+    if (!await global.AuthManager?.saveLogin(payload, true)) throw new Error('OAUTH_SESSION_INVALID');
 
     const user = payload.user || {};
     if (user.email) writeStorage(global.localStorage, 'userEmail', user.email);
@@ -49,7 +39,6 @@
       global.sessionStorage.removeItem('is_guest');
       global.sessionStorage.removeItem('guest_id');
     } catch (_) { }
-    return token;
   }
 
   function dispatchResult(name, detail) {

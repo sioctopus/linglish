@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const practice = require('../../frontend/js/video-reader/first-lesson-practice');
-const progress = require('../../frontend/js/video-reader/first-lesson-progress');
+const progress = require('../../shared/learning/first-lesson-progress');
 const replay = require('../../frontend/js/practice/original-audio-replay');
 const { readPage } = require('./helpers/page-source');
 

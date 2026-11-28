@@ -1,7 +1,8 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-  <script src="./js/auth-manager.js?v=2026103101"></script>
+  <script src="./js/visitor-context.js?v=1"></script>
+  <script src="./js/auth-manager.js?v=2026112715"></script>
 <script src="./js/nav-back.js?v=1"></script>
   <meta charset="UTF-8">
   <script>
@@ -116,13 +117,13 @@
   <link rel="canonical" href="https://example.com/router.html">
 
   <!-- Preload critical resources -->
-  <link rel="preload" href="./guest-check.js?v=1" as="script">
-  <link rel="preload" href="./auth-helpers.js?v=2026103001" as="script">
+  <link rel="preload" href="./guest-check.js?v=2026112708" as="script">
+  <link rel="preload" href="./auth-helpers.js?v=2026112709" as="script">
   <link rel="dns-prefetch" href="https://fonts.googleapis.com">
 
   <!-- Scripts with cache busting -->
-  <script src="./guest-check.js?v=1"></script>
-  <script src="./auth-helpers.js?v=2026103001"></script>
+  <script src="./guest-check.js?v=2026112708"></script>
+  <script src="./auth-helpers.js?v=2026112709"></script>
   <style>
     * {
       margin: 0;
@@ -482,20 +483,7 @@
     }
 
     function readAuthToken() {
-      const keys = ['authToken', 'linglish_token'];
-      for (const key of keys) {
-        try {
-          const value = localStorage.getItem(key);
-          if (value && value !== 'null' && value !== 'undefined') return value;
-        } catch (_) {}
-      }
-      for (const key of keys) {
-        try {
-          const value = sessionStorage.getItem(key);
-          if (value && value !== 'null' && value !== 'undefined') return value;
-        } catch (_) {}
-      }
-      return null;
+      return window.AuthManager?.getToken() ?? null;
     }
 
     function currentParams() {
@@ -541,28 +529,12 @@
       return `${url.pathname.split('/').pop()}${url.search}${window.location.hash || ''}`;
     }
 
-    function getVisitorId() {
-      try {
-        const key = 'linglish_visitor_id';
-        const existing = localStorage.getItem(key);
-        if (/^llv_[a-zA-Z0-9_-]{12,64}$/.test(existing || '')) return existing;
-        const random = window.crypto?.getRandomValues
-          ? Array.from(window.crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
-          : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 14)}`;
-        const visitorId = `llv_${random}`.slice(0, 68);
-        localStorage.setItem(key, visitorId);
-        return visitorId;
-      } catch (_) {
-        return null;
-      }
-    }
-
     function trackRouterRedirect(destination, reason, device) {
       try {
         const token = readAuthToken();
         const headers = { 'Content-Type': 'application/json' };
         if (token) headers.Authorization = `Bearer ${token}`;
-        const visitorId = getVisitorId();
+        const visitorId = window.LinglishVisitor?.getId() ?? null;
         fetch('/track/event', {
           method: 'POST',
           headers,

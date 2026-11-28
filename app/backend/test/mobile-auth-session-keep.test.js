@@ -43,12 +43,16 @@ function response(status, payload) {
   return { ok: status < 400, status, headers: new Headers(), json: async () => payload, clone() { return response(status, payload); } };
 }
 
-async function signIn(action, { previousRefresh } = {}) {
+async function signIn(action, { previousRefresh, cancelDuringMedia = false } = {}) {
   const nodes = new Map([...html.matchAll(/<[^>]+\bid="([^"]+)"[^>]*>/g)].map(match => [match[1], element(match[0])]));
   const requests = [];
   const local = storage([['linglish_visitor_id', 'llv_session_keep_test01'], ...(previousRefresh ? [['linglish_refresh_token', previousRefresh]] : [])]);
   const timers = [];
   const replaced = [];
+  let releaseMedia;
+  let markMediaStarted;
+  const pendingMedia = new Promise(resolve => { releaseMedia = resolve; });
+  const mediaStarted = new Promise(resolve => { markMediaStarted = resolve; });
   const location = { href: 'https://test.linglish.local/mobile-auth.html', origin: 'https://test.linglish.local', pathname: '/mobile-auth.html', search: '', assign() {}, replace: url => replaced.push(url) };
   const sandbox = {
     URL, URLSearchParams, Uint8Array, Headers, atob, localStorage: local, sessionStorage: storage(), location,
@@ -59,8 +63,12 @@ async function signIn(action, { previousRefresh } = {}) {
     crypto: { getRandomValues: bytes => bytes.fill(7) },
     document: { cookie: '', getElementById: id => nodes.get(id) || null, querySelector: () => element(), querySelectorAll: () => [] },
     fetch: async (url, init = {}) => {
-      requests.push({ url, body: init.body ? JSON.parse(init.body) : null });
+      requests.push({ url, method: init.method, body: init.body ? JSON.parse(init.body) : null });
       if (url === '/auth/login' || url === '/auth/register') return response(200, ISSUED);
+      if (url === '/auth/media-session' && cancelDuringMedia) {
+        markMediaStarted();
+        await pendingMedia;
+      }
       return response(200, {});
     },
   };
@@ -68,7 +76,12 @@ async function signIn(action, { previousRefresh } = {}) {
   const context = vm.createContext(sandbox);
   vm.runInContext(authManager, context, { filename: 'auth-manager.js' });
   for (const script of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)) {
-    if (!script[1].includes('src=') && script[2].includes('const safeStorage =')) vm.runInContext(script[2], context, { filename: 'mobile-auth.inline.js' });
+    const source = script[1].match(/src="([^"?]+)(?:\?[^" ]*)?"/)?.[1];
+    if (['./js/auth-page.js', './js/visitor-context.js', './js/onboarding-plan.js'].includes(source)) {
+      vm.runInContext(fs.readFileSync(path.join(frontend, source), 'utf8'), context, { filename: source });
+    } else if (!source && script[2].includes('const safeStorage =')) {
+      vm.runInContext(script[2], context, { filename: 'mobile-auth.inline.js' });
+    }
   }
   nodes.get(`${action}-account`).value = 'fixture@example.invalid';
   nodes.get(`${action}-password`).value = 'fixture-password';
@@ -78,7 +91,13 @@ async function signIn(action, { previousRefresh } = {}) {
     nodes.get('register-confirm-password').value = 'fixture-password';
     nodes.get('agree-terms').checked = true;
   }
-  await nodes.get(`${action}-form`).fire('submit');
+  const submission = nodes.get(`${action}-form`).fire('submit');
+  if (cancelDuringMedia) {
+    await mediaStarted;
+    await sandbox.AuthManager.clearToken({ skipRevoke: true, skipMediaSession: true });
+    releaseMedia();
+  }
+  await submission;
   for (let i = 0; i < 5; i += 1) await new Promise(resolve => setImmediate(resolve));
   timers.filter(timer => timer.delay === 500).forEach(timer => timer.fn());
   return { requests, local, replaced, AuthManager: sandbox.AuthManager };
@@ -92,8 +111,17 @@ for (const action of ['login', 'register']) {
     assert.equal(AuthManager.getToken(), ISSUED.access_token);
     assert.equal(local.getItem('linglish_refresh_token'), ISSUED.refresh_token, 'the refresh credential must survive so the session can renew');
     assert.equal(local.getItem('linglish_device_id'), ISSUED.device_id);
+    assert.equal(requests.filter(r => r.url === '/auth/media-session' && r.method === 'DELETE').length, 1);
   });
 }
+
+test('a mobile login waiting on media cleanup cannot sign in after local clearance', async () => {
+  const { requests, local, replaced, AuthManager } = await signIn('login', { cancelDuringMedia: true });
+  assert.equal(AuthManager.getToken(), null);
+  assert.equal(local.getItem('linglish_refresh_token'), null);
+  assert.deepEqual(replaced, []);
+  assert.equal(requests.filter(r => r.url === '/auth/media-session').length, 1);
+});
 
 test('login returns to the homepage and leaves the login page out of history', async () => {
   const { replaced } = await signIn('login');

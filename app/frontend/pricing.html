@@ -25,7 +25,8 @@
   <link rel="stylesheet" href="./styles/tokens.css?v=3">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="icon" href="/linglish-favicon.svg?v=4" type="image/svg+xml" sizes="any">
-  <script src="./js/auth-manager.js?v=2026103101"></script>
+  <script src="./js/visitor-context.js?v=1"></script>
+  <script src="./js/auth-manager.js?v=2026112715"></script>
 <script src="./js/nav-back.js?v=1"></script>
   <script type="application/ld+json">
     {
@@ -1662,7 +1663,7 @@
     const pricingParams = new URLSearchParams(window.location.search || '');
     const pricingSource = pricingParams.get('from') || pricingParams.get('source') || null;
     const pricingIntent = pricingParams.get('intent') || null;
-    const pricingVisitorId = getPricingVisitorId();
+    const pricingVisitorId = window.LinglishVisitor?.getId() ?? null;
     const pricingCheckoutResult = readCheckoutResult();
 
     (function checkParams() {
@@ -1734,30 +1735,6 @@
         name,
         ...properties,
       });
-    }
-
-    function getPricingVisitorId() {
-      const storageKey = 'linglish_visitor_id';
-      const validPattern = /^llv_[a-zA-Z0-9_-]{12,64}$/;
-      try {
-        const existing = localStorage.getItem(storageKey);
-        if (existing && validPattern.test(existing)) return existing;
-      } catch (_) {}
-
-      const randomBytes = new Uint8Array(16);
-      if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
-        window.crypto.getRandomValues(randomBytes);
-      } else {
-        for (let index = 0; index < randomBytes.length; index += 1) {
-          randomBytes[index] = Math.floor(Math.random() * 256);
-        }
-      }
-      const suffix = Array.from(randomBytes, byte => byte.toString(16).padStart(2, '0')).join('');
-      const visitorId = `llv_${suffix}`;
-      try {
-        localStorage.setItem(storageKey, visitorId);
-      } catch (_) {}
-      return visitorId;
     }
 
     function renderContextBanner() {

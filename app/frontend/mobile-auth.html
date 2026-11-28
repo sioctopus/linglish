@@ -323,12 +323,15 @@
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="stylesheet" href="./mobile-styles.css?v=2026103001">
   <script src="./i18n.js?v=2026103001"></script>
-  <script src="./js/auth-manager.js?v=2026103101"></script>
+  <script src="./js/auth-manager.js?v=2026112715"></script>
+  <script src="./js/onboarding-plan.js?v=2026112715"></script>
 <script src="./js/nav-back.js?v=1"></script>
-  <script src="./js/oauth-bootstrap.js?v=2026103001"></script>
-  <script src="./auth-helpers.js?v=2026103001"></script>
-  <script src="./guest-check.js"></script>
-  <script src="./js/first-lesson-entry.js?v=2026103001"></script>
+  <script src="./js/visitor-context.js?v=1"></script>
+  <script src="./js/auth-page.js?v=2026112715"></script>
+  <script src="./js/oauth-bootstrap.js?v=2026112711"></script>
+  <script src="./auth-helpers.js?v=2026112709"></script>
+  <script src="./guest-check.js?v=2026112708"></script>
+  <script src="./js/first-lesson-entry.js?v=2026112714"></script>
   <style>
     /* Extension warning banner */
     .extension-warning-banner {
@@ -987,133 +990,37 @@
   </div>
 
   <script>
-    // Safe storage access helpers (防止隐私设置阻止 storage 访问)
+    // Local display preferences are optional when browser storage is unavailable.
     const safeStorage = {
-      set: function(storage, key, value) {
-        try {
-          if (storage && typeof storage.setItem === 'function') {
-            storage.setItem(key, value);
-            return true;
-          }
-        } catch (e) {
-          console.warn('[Storage] Failed to set:', key, e.message);
-        }
-        return false;
+      get(key) {
+        try { return localStorage.getItem(key); } catch (_) { return null; }
       },
-      get: function(storage, key) {
-        try {
-          if (storage && typeof storage.getItem === 'function') {
-            return storage.getItem(key);
-          }
-        } catch (e) {
-          console.warn('[Storage] Failed to get:', key, e.message);
-        }
-        return null;
+      set(key, value) {
+        try { localStorage.setItem(key, value); } catch (_) { }
       },
-      remove: function(storage, key) {
-        try {
-          if (storage && typeof storage.removeItem === 'function') {
-            storage.removeItem(key);
-            return true;
-          }
-        } catch (e) {
-          console.warn('[Storage] Failed to remove:', key, e.message);
-        }
-        return false;
+      remove(key) {
+        try { localStorage.removeItem(key); } catch (_) { }
       },
-      // 清理所有认证相关数据
-      clearAuth: function(options = {}) {
-        if (!options.skipMediaSession && window.LinglishMediaSession) {
-          window.LinglishMediaSession.clear().catch(() => {});
-        }
-        const keys = ['authToken', 'linglish_token', 'userEmail', 'is_guest', 'guest_id', 'isGuest'];
-        keys.forEach(key => {
-          this.remove(localStorage, key);
-          this.remove(sessionStorage, key);
-        });
-      },
-      // 健康检查: 验证并清理损坏的数据
-      healthCheck: function() {
-        try {
-          // Check if storage is accessible
-          if (!localStorage || typeof localStorage.getItem !== 'function') {
-            console.warn('[Storage] localStorage not accessible');
-            return false;
-          }
-
-          // Test basic operations
-          const testKey = '__storage_test__';
-          const testValue = 'test';
-          localStorage.setItem(testKey, testValue);
-          const retrieved = localStorage.getItem(testKey);
-          localStorage.removeItem(testKey);
-
-          if (retrieved !== testValue) {
-            console.error('[Storage] Basic storage operations failed');
-            return false;
-          }
-
-          // Check for corrupted authentication data
-          const token = this.get(localStorage, 'linglish_token') || this.get(sessionStorage, 'linglish_token');
-          if (token) {
-            // Validate token format (JWT should have 3 parts separated by dots)
-            if (typeof token !== 'string' || token === 'undefined' || token === 'null') {
-              console.warn('[Storage] Invalid token detected, clearing...');
-              this.clearAuth();
-              return true; // Cleaned up
-            }
-            const parts = token.split('.');
-            if (parts.length !== 3) {
-              console.warn('[Storage] Malformed token detected, clearing...');
-              this.clearAuth();
-              return true; // Cleaned up
-            }
-          }
-
-          return true; // Healthy
-        } catch (e) {
-          console.error('[Storage] Health check failed:', e);
-          // Try to clear corrupted data
-          try {
-            this.clearAuth();
-          } catch (clearError) {
-            console.error('[Storage] Failed to clear corrupted data:', clearError);
-          }
-          return false;
-        }
-      }
     };
 
-    // Version check and cache clearing mechanism
-    (function() {
-      const APP_VERSION = '2024.12.16.002'; // Synced with auth-manager.js?v=2
-      const STORAGE_VERSION_KEY = 'linglish_app_version';
-
-      try {
-        const storedVersion = safeStorage.get(localStorage, STORAGE_VERSION_KEY);
-
-        // If version mismatch or no version stored, clear all app data
-        if (storedVersion !== APP_VERSION) {
-          console.log('[Version] Version changed. Login session kept.', {
-            stored: storedVersion,
-            current: APP_VERSION
-          });
-          safeStorage.set(localStorage, STORAGE_VERSION_KEY, APP_VERSION);
-        }
-      } catch (err) {
-        console.error('[Version] Version check failed:', err);
-      }
-    })();
+    async function installLogin(payload, remember) {
+      const manager = window.AuthManager;
+      if (!manager) return false;
+      if (!await manager.saveLogin(payload, remember, { resetLocal: true })) return false;
+      window.GuestCheck?.clearGuestFlags?.();
+      return true;
+    }
 
     // 检查是否从游客模式跳转而来，强制清除游客状态
     (function() {
       const urlParams = new URLSearchParams(window.location.search);
       if (urlParams.get('from_guest') === '1') {
         try {
-          // 强制清除所有可能的游客标记
-          safeStorage.clearAuth();
-
-          console.log('[Auth] Force cleared guest session from URL parameter');
+          window.AuthManager?.clearToken({ skipRevoke: true });
+          window.GuestCheck?.clearGuestFlags?.();
+          for (const storage of ['localStorage', 'sessionStorage']) {
+            try { window[storage].removeItem('userEmail'); } catch (_) { }
+          }
 
           // Remove from_guest parameter from URL
           const url = new URL(window.location.href);
@@ -1126,46 +1033,32 @@
     })();
 
     // Tab Switching
+    const { getSafeNext, getTrackingContext } = LinglishAuthPage.createNavigation(location);
     const loginTab = document.getElementById('login-tab');
     const registerTab = document.getElementById('register-tab');
     const loginForm = document.getElementById('login-form');
     const registerForm = document.getElementById('register-form');
-    const VISITOR_ID_KEY = 'linglish_visitor_id';
-    const PENDING_PROFILE_SYNC_KEY = 'linglish_onboarding_pending_profile_sync';
-
-    let authPending = false;
-
-    function setAuthPending(pending) {
-      authPending = pending;
-      for (const control of [loginTab, registerTab, document.getElementById('login-submit'), document.getElementById('register-submit')]) {
-        control.disabled = pending;
-      }
-    }
-
-    window.addEventListener('pageshow', (event) => {
-      if (event.persisted) {
-        setAuthPending(false);
-        renderAuthContext(registerTab.classList.contains('active') ? 'register' : 'login');
-      }
-    });
-
-    function setAuthTab(tab, options = {}) {
-      if (authPending) return;
-      const isRegister = tab === 'register';
-      loginTab.classList.toggle('active', !isRegister);
-      registerTab.classList.toggle('active', isRegister);
-      loginForm.hidden = isRegister;
-      registerForm.hidden = !isRegister;
-      loginForm.classList.toggle('active', !isRegister);
-      registerForm.classList.toggle('active', isRegister);
-      renderAuthContext(isRegister ? 'register' : 'login');
-      if (options.track) {
-        postPublicAuthEvent('auth_tab_switch', { tab: isRegister ? 'register' : 'login' });
-      }
-    }
-
-    loginTab.addEventListener('click', () => setAuthTab('login', { track: true }));
-    registerTab.addEventListener('click', () => setAuthTab('register', { track: true }));
+    const onboardingPlan = window.LinglishOnboardingPlan;
+    const getStoredOnboardingProfile = () => onboardingPlan.registration().profile;
+    const { selectMode: setAuthTab, setPending: setAuthPending, getMode: getAuthMode, canSubmit, hasSubmitted } =
+      LinglishAuthPage.createFormController({
+        page: window,
+        loginTab,
+        registerTab,
+        submitButtons: [document.getElementById('login-submit'), document.getElementById('register-submit')],
+        onTabSelected(mode, track) {
+          const isRegister = mode === 'register';
+          loginForm.hidden = isRegister;
+          registerForm.hidden = !isRegister;
+          loginForm.classList.toggle('active', !isRegister);
+          registerForm.classList.toggle('active', isRegister);
+          renderAuthContext(mode);
+          if (track) postPublicAuthEvent('auth_tab_switch', { tab: mode });
+        },
+        onRestore(mode) {
+          renderAuthContext(mode);
+        },
+      });
 
     // Check URL parameter to determine default tab
     const urlParams = new URLSearchParams(window.location.search);
@@ -1193,23 +1086,10 @@
       }, 3000);
     }
 
-    function getSafeNext(fallback) {
-      try {
-        const raw = new URLSearchParams(location.search || '').get('next');
-        if (!raw) return fallback;
-        const target = new URL(raw, location.href);
-        if (target.origin !== location.origin) return fallback;
-        if (/\/(mobile-auth|desktop-auth)\.html$/i.test(target.pathname)) return fallback;
-        return target.pathname + target.search + target.hash;
-      } catch (_) {
-        return fallback;
-      }
-    }
 
     function hasCompletedOnboarding() {
       try {
-        const value = safeStorage.get(localStorage, 'linglish_onboarding_done');
-        return value === '1' || value === 'true';
+        return onboardingPlan.hasFinished();
       } catch (_) {
         return false;
       }
@@ -1233,60 +1113,10 @@
       else location.href = target;
     }
 
-    function getVisitorId() {
-      try {
-        const existing = safeStorage.get(localStorage, VISITOR_ID_KEY);
-        if (/^llv_[a-zA-Z0-9_-]{12,64}$/.test(existing || '')) return existing;
-        const random = window.crypto?.getRandomValues
-          ? Array.from(window.crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
-          : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 14)}`;
-        const visitorId = `llv_${random}`.slice(0, 68);
-        safeStorage.set(localStorage, VISITOR_ID_KEY, visitorId);
-        return visitorId;
-      } catch (_) {
-        return null;
-      }
-    }
 
-    function getStoredOnboardingProfile() {
-      try {
-        const level = safeStorage.get(localStorage, 'linglish_active_level') || safeStorage.get(localStorage, 'vocab_difficulty_filter') || '';
-        const goal = safeStorage.get(localStorage, 'linglish_onboarding_goal') || '';
-        const minutes = Number(safeStorage.get(localStorage, 'linglish_onboarding_daily_minutes') || '');
-        const validLevel = ['beginner', 'intermediate', 'advanced'].includes(level) ? level : null;
-        return {
-          level: validLevel,
-          daily_goal: Number.isFinite(minutes) && minutes >= 5 && minutes <= 180 ? Math.round(minutes) : null,
-          interests: goal ? [goal].slice(0, 1) : null,
-          has_profile: Boolean(validLevel || goal || minutes)
-        };
-      } catch (_) {
-        return { level: null, daily_goal: null, interests: null, has_profile: false };
-      }
-    }
-
-    function getAuthTrackingContext() {
-      const params = new URLSearchParams(location.search || '');
-      const rawNext = params.get('next') || '';
-      const authMode = registerTab.classList.contains('active') ? 'register' : 'login';
-      let authNext = rawNext;
-      let authSource = params.get('from') || authMode || 'auth';
-      if (rawNext) {
-        try {
-          const target = new URL(rawNext, location.href);
-          authNext = target.pathname + target.search + target.hash;
-          authSource = target.searchParams.get('from') || authSource;
-        } catch (_) {}
-      }
-      return {
-        auth_source: authSource || 'auth',
-        auth_next: authNext || '',
-        auth_mode: authMode
-      };
-    }
 
     function getDestinationMeta() {
-      const authMode = registerTab.classList.contains('active') ? 'register' : 'login';
+      const authMode = getAuthMode();
       const target = getSafeNext(getDefaultAuthNext(authMode));
       const normalized = target.toLowerCase();
       if (new URL(target, location.href).pathname === '/today.html') {
@@ -1360,12 +1190,8 @@
 
     async function postPublicAuthEvent(eventName, extra = {}) {
       try {
-        const visitorId = getVisitorId();
-        const token = window.AuthManager?.getToken?.()
-          || safeStorage.get(localStorage, 'authToken')
-          || safeStorage.get(sessionStorage, 'authToken')
-          || safeStorage.get(localStorage, 'linglish_token')
-          || safeStorage.get(sessionStorage, 'linglish_token');
+        const visitorId = window.LinglishVisitor.getId();
+        const token = window.AuthManager?.getToken();
         const headers = { 'Content-Type': 'application/json' };
         if (token) headers.Authorization = `Bearer ${token}`;
         await fetch('/track/event', {
@@ -1379,7 +1205,7 @@
               page: 'mobile-auth',
               visitor_id: visitorId,
               destination: getDestinationMeta().label,
-              ...getAuthTrackingContext(),
+              ...getTrackingContext(getAuthMode()),
               ...extra
             }
           })
@@ -1387,15 +1213,10 @@
       } catch (_) {}
     }
 
-    async function postAuthSuccessEvent(eventName, extra = {}) {
+    async function postAuthSuccessEvent(eventName, extra = {}, token = window.AuthManager?.getToken()) {
       try {
-        const token = window.AuthManager?.getToken?.()
-          || safeStorage.get(localStorage, 'authToken')
-          || safeStorage.get(sessionStorage, 'authToken')
-          || safeStorage.get(localStorage, 'linglish_token')
-          || safeStorage.get(sessionStorage, 'linglish_token');
         if (!token) return;
-        const visitorId = getVisitorId();
+        const visitorId = window.LinglishVisitor.getId();
         await fetch('/events', {
           method: 'POST',
           keepalive: true,
@@ -1409,7 +1230,7 @@
             properties: {
               page: 'mobile-auth',
               visitor_id: visitorId,
-              ...getAuthTrackingContext(),
+              ...getTrackingContext(getAuthMode()),
               ...extra
             },
             source: 'web'
@@ -1419,7 +1240,7 @@
     }
 
     postPublicAuthEvent('auth_page_view', {
-      tab: registerForm.classList.contains('active') ? 'register' : 'login',
+      tab: getAuthMode(),
       has_onboarding_profile: getStoredOnboardingProfile().has_profile
     });
 
@@ -1447,19 +1268,13 @@
     // Login Form Submit
     loginForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (authPending || !loginTab.classList.contains('active')) return;
+      if (!canSubmit('login')) return;
 
       const account = document.getElementById('login-account').value.trim();
       const password = document.getElementById('login-password').value;
       const rememberMe = document.getElementById('remember-me').checked;
 
-      // Auto-detect if input is email or phone
-      const loginData = { password };
-      if (account.includes('@')) {
-        loginData.email = account;
-      } else {
-        loginData.phone = account;
-      }
+      const loginData = LinglishAuthPage.loginPayload(account, password);
       setAuthPending(true);
       postPublicAuthEvent('auth_submit_attempt', { method: 'login', remember: rememberMe });
 
@@ -1486,56 +1301,11 @@
             return;
           }
 
-          console.log('[Login] Credential received:', Boolean(token));
-
-          // Clear all old authentication data first (including old tokens and guest flags)
-          console.log('[Login] Clearing old auth data...');
-          if (window.LinglishMediaSession) {
-            await window.LinglishMediaSession.clear();
-          } else {
-            await fetch('/auth/media-session', { method: 'DELETE', credentials: 'include' }).catch(() => {});
+          if (!await installLogin(data, rememberMe)) {
+            showToast(tt('auth.toast_login_failed'), 'error');
+            return;
           }
-          // Only forget this page's old copy. Revoking here would send the session the
-          // server just issued (already captured by AuthManager) to /auth/logout, and the
-          // next request would then fail with "登录已过期" and loop back to login.
-          if (window.AuthManager) {
-            await window.AuthManager.clearToken({ skipRevoke: true, skipMediaSession: true });
-          } else {
-            safeStorage.clearAuth({ skipMediaSession: true });
-          }
-
-          // Clear guest flags
-          safeStorage.remove(localStorage, 'is_guest');
-          safeStorage.remove(localStorage, 'guest_id');
-          safeStorage.remove(sessionStorage, 'is_guest');
-          safeStorage.remove(sessionStorage, 'isGuest');
-
-          // Save new token using AuthManager (with robust fallback: localStorage → Cookies → Memory)
-          console.log('[Login] Saving token with AuthManager, remember=' + rememberMe);
-          if (window.AuthManager) {
-            // saveLogin keeps the refresh credential and device id so the session can renew.
-            if (typeof window.AuthManager.saveLogin === 'function') await window.AuthManager.saveLogin(data, rememberMe);
-            else await window.AuthManager.setToken(token, rememberMe);
-          } else {
-            // Fallback if AuthManager not available
-            const storage = rememberMe ? localStorage : sessionStorage;
-            safeStorage.set(storage, 'authToken', token);
-            safeStorage.set(storage, 'linglish_token', token);
-          }
-
-          // Save user email
-          if (rememberMe) {
-            safeStorage.set(localStorage, 'userEmail', account);
-          }
-
-          // Verify token was saved correctly
-          const savedToken = window.AuthManager ? window.AuthManager.getToken() : safeStorage.get(rememberMe ? localStorage : sessionStorage, 'linglish_token');
-          if (savedToken !== token) {
-            console.warn('[Login] Token verification mismatch');
-            // Don't fail login here - Cookie/Memory storage might work differently
-          } else {
-            console.log('[Login] Token verified successfully');
-          }
+          if (rememberMe) safeStorage.set('userEmail', account);
 
           showToast(tt('auth.toast_login_success'), 'success');
           signedIn = true;
@@ -1547,12 +1317,6 @@
             leaveAuthPage(getSafeNext(getDefaultAuthNext('login')));
           }, 500);
         } else {
-          // If authentication failed with 401, clear any stale tokens
-          if (response.status === 401) {
-            console.warn('[Auth] Login failed with 401, clearing stale tokens');
-            safeStorage.clearAuth();
-          }
-
           // Translate error message if it's an error code
           let errorMsg = data.message || 'auth.toast_login_failed';
           if (errorMsg && tt('error.' + errorMsg) !== 'error.' + errorMsg) {
@@ -1567,8 +1331,6 @@
         }
       } catch (error) {
         console.error('Login error:', error);
-        // On network error, run health check to ensure storage is working
-        safeStorage.healthCheck();
         postPublicAuthEvent('auth_submit_error', { method: 'login', status: 'network', message: 'NETWORK_ERROR' });
         showToast(tt('auth.toast_network_error'), 'error');
       } finally {
@@ -1579,7 +1341,7 @@
     // Register Form Submit
     registerForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (authPending || !registerTab.classList.contains('active')) return;
+      if (!canSubmit('register')) return;
 
       const account = document.getElementById('register-account').value.trim();
       const username = document.getElementById('register-username').value;
@@ -1600,19 +1362,10 @@
 
       // Get selected level
       const level = document.getElementById('register-level').value || 'beginner';
-      const onboardingProfile = getStoredOnboardingProfile();
+      const registrationPlan = onboardingPlan.registration();
+      const onboardingProfile = registrationPlan.profile;
 
-      // Build register payload - auto-detect email or phone
-      const registerData = { username, password, level };
-      if (onboardingProfile.daily_goal != null) registerData.daily_goal = onboardingProfile.daily_goal;
-      if (onboardingProfile.interests) registerData.interests = onboardingProfile.interests;
-      if (account.includes('@')) {
-        registerData.email = account;
-      } else {
-        registerData.phone = account;
-        // For phone registration, generate a temporary email
-        registerData.email = `phone_${account}@linglish.local`;
-      }
+      const registerData = LinglishAuthPage.registerPayload(account, { username, password, level, profile: onboardingProfile });
       setAuthPending(true);
       const submit = document.getElementById('register-submit');
       const idleLabel = submit.textContent;
@@ -1639,23 +1392,14 @@
 
         if (response.ok) {
           const token = data.access_token || data.token;
-          if (token && typeof token === 'string') {
-            if (window.AuthManager) {
-              // Keep the session the server just issued (see the login handler).
-              await window.AuthManager.clearToken({ skipRevoke: true });
-              if (typeof window.AuthManager.saveLogin === 'function') await window.AuthManager.saveLogin(data, true);
-              else await window.AuthManager.setToken(token, true);
-            } else {
-              safeStorage.clearAuth();
-              safeStorage.set(localStorage, 'authToken', token);
-              safeStorage.set(localStorage, 'linglish_token', token);
+          if (token && typeof token === 'string' && await installLogin(data, true)) {
+            await registrationPlan.complete(token);
+            const registeredAccess = window.AuthManager?.getTokenForSession(token);
+            if (!registeredAccess) {
+              showToast('账号已创建，请确认当前登录状态。', 'success');
+              return;
             }
-            safeStorage.set(localStorage, 'userEmail', account);
-            safeStorage.remove(localStorage, 'is_guest');
-            safeStorage.remove(localStorage, 'guest_id');
-            safeStorage.remove(localStorage, PENDING_PROFILE_SYNC_KEY);
-            safeStorage.remove(sessionStorage, 'is_guest');
-            safeStorage.remove(sessionStorage, 'isGuest');
+            safeStorage.set('userEmail', account);
 
             const verificationCopy = data.email_verification?.already_verified
               ? '注册成功，邮箱已验证'
@@ -1668,9 +1412,14 @@
               primary_interest: onboardingProfile.interests?.[0] || null,
               profile_synced: onboardingProfile.has_profile,
               email_verification_delivery_configured: data.email_verification?.delivery_configured === true
-            });
+            }, registeredAccess);
             setTimeout(() => {
-              leaveAuthPage(getSafeNext(getDefaultAuthNext('register')));
+              if (window.AuthManager?.getTokenForSession(token)) {
+                leaveAuthPage(getSafeNext(getDefaultAuthNext('register')));
+              } else {
+                setAuthPending(false);
+                submit.textContent = idleLabel;
+              }
             }, 500);
             return;
           }
@@ -1752,43 +1501,27 @@
     function prefillSavedAccount() {
       try {
         const field = document.getElementById('login-account');
-        const account = safeStorage.get(localStorage, 'userEmail');
+        const account = safeStorage.get('userEmail');
         if (field && !field.value && account) field.value = account;
       } catch (_) {}
     }
     prefillSavedAccount();
 
-    // Check if already logged in
     window.addEventListener('DOMContentLoaded', async () => {
-      // Run storage health check first
-      const isHealthy = safeStorage.healthCheck();
-      if (!isHealthy) {
-        console.warn('[Auth] Storage health check failed or data was cleaned');
-      }
-
       if (window.LinglishOAuthBootstrap && window.LinglishOAuthBootstrap.isCookieFlow()) {
         await window.LinglishOAuthBootstrap.ready;
         return;
       }
-      if (window.AuthManager && AuthManager.ready && typeof AuthManager.ready.then === 'function') {
-        try { await AuthManager.ready; } catch (_) { }
-      }
-
-      // Check for valid authentication.
-      // 必须优先走 AuthManager.getToken():它校验 JWT exp 并自动清过期 token。
-      // 只查三段格式会把过期 token 当有效 → 弹回目标页 → 目标页 401 显示"登录"
-      // → 点登录又被弹回,死循环。
-      const token = (window.AuthManager && typeof AuthManager.getToken === 'function')
-        ? AuthManager.getToken()
-        : (safeStorage.get(localStorage, 'authToken') || safeStorage.get(sessionStorage, 'authToken'));
-      if (token && typeof token === 'string' && token !== 'undefined' && token !== 'null' && token.split('.').length === 3) {
-        // Token valid and unexpired, redirect to main app
-        leaveAuthPage(getSafeNext(getDefaultAuthNext('auth_cached')));
-      } else if (token) {
-        // Token exists but is invalid, clear it
-        console.warn('[Auth] Invalid token detected on page load, clearing...');
-        safeStorage.clearAuth();
-      }
+      const manager = window.AuthManager;
+      if (!manager) return;
+      try {
+        await manager.ready;
+        if (hasSubmitted()) return;
+        const token = await manager.ensureSession();
+        if (!hasSubmitted() && token && !manager.isTokenExpired(token)) {
+          leaveAuthPage(getSafeNext(getDefaultAuthNext('auth_cached')));
+        }
+      } catch (_) { }
     });
 
     // Initialize i18n
@@ -1866,7 +1599,7 @@
     // Call OAuth callback handler on page load
     handleOAuthCallback();
   </script>
-  <script src="./js/page-tracker.js"></script>
+  <script src="./js/page-tracker.js?v=2026112705"></script>
 <link rel="stylesheet" href="./styles/speak-ui.css?v=3">
 </body>
 </html>
