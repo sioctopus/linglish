@@ -7419,21 +7419,8 @@
       });
     }
 
-    function getTrackingToken() {
-      try {
-        if (window.AuthManager && typeof window.AuthManager.getToken === 'function') {
-          return window.AuthManager.getToken();
-        }
-      } catch (_) { }
-      try {
-        return localStorage.getItem('linglish_token') || sessionStorage.getItem('authToken');
-      } catch (_) {
-        return null;
-      }
-    }
-
     async function trackEvent(name, properties = {}) {
-      const token = getTrackingToken();
+      const token = window.AuthManager?.getToken();
       const visitorId = window.LinglishVisitor?.getId() ?? null;
       const isGuest = (() => {
         try { return localStorage.getItem('is_guest') === 'true'; } catch (_) { return false; }
@@ -7449,19 +7436,18 @@
         },
         source: 'web'
       };
+      const endpoint = token ? '/events' : '/track/event';
+      const body = JSON.stringify(payload);
       try {
-        if (navigator.sendBeacon) {
-          const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
-          navigator.sendBeacon(token ? '/events' : '/track/event', blob);
-          return;
+        if (!token && navigator.sendBeacon) {
+          const blob = new Blob([body], { type: 'application/json' });
+          if (navigator.sendBeacon(endpoint, blob)) return;
         }
-        const headers = { 'Content-Type': 'application/json' };
-        if (token) headers.Authorization = `Bearer ${token}`;
-        await fetch(token ? '/events' : '/track/event', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(payload)
-        });
+      } catch (_) { }
+      const headers = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
+      try {
+        await fetch(endpoint, { method: 'POST', headers, body, keepalive: true });
       } catch (_) { }
     }
 

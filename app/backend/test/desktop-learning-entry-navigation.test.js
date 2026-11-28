@@ -8,6 +8,20 @@ const homePath = path.join(frontend, 'index-desktop.html');
 const todayPath = path.join(frontend, 'today.html');
 const { readPage } = require('./helpers/page-source');
 
+test('web entry routing and tracking load AuthManager without credential alias fallbacks', () => {
+  for (const [file, entry] of [
+    ['router.html', 'readAuthToken'],
+    ['welcome.html', 'getToken'],
+    ['index-desktop.html', 'trackEvent'],
+  ]) {
+    const html = fs.readFileSync(path.join(frontend, file), 'utf8');
+    const manager = html.search(/<script src="\.\/js\/auth-manager\.js\?v=\d+"\s*>/);
+    const consumer = html.indexOf('function ' + entry + '(');
+    assert.ok(manager >= 0 && consumer > manager, file + ' must load the session manager first');
+    assert.doesNotMatch(html, /['"](?:authToken|linglish_token|linglish_refresh_token)['"]/, file);
+  }
+});
+
 test('home normal training stays ordinary while Today first lesson uses the focus contract', () => {
   const home = fs.readFileSync(homePath, 'utf8');
   const html = fs.readFileSync(todayPath, 'utf8');

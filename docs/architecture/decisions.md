@@ -193,3 +193,11 @@ Entry pages previously revived raw aliases or cleared the account currently in s
 First-lesson selection waits for managed renewal and falls back to the anonymous starter when no usable access exists. Its events and navigation check the initiating session, including after the final response. Today binds plan requests and their results to the displayed account. Landing renders Cookie-backed accounts and delegates explicit sign-out before refreshing the page.
 
 Removed the unused Today guest-video selection and registration handlers. Existing public tracking names remain accepted for older clients. The boundary tests reject raw aliases on the migrated pages, and Chromium verifies the starter journey, Cookie sign-out, and a held Today response after account replacement.
+
+## 020. Browser entry pages share access tiers and preserve survey request ownership
+
+The router's direct storage loops did not consider a cookie-backed session. They also treated expired access as sufficient to select an account route. Reading through AuthManager uses the same access order and recoverable-expiry rules as the destination. Links for anonymous traffic retain the original campaign whitelist.
+
+Survey profile saves bind the chosen payload to the starting session until completion. The stored preferences and completion event use that snapshot. Losing or replacing the initiating session ends the save flow without writing local progress or a deferred upload. A survey begun without a session continues to use the existing anonymous adoption flow. The browser-wide deferred marker for a genuine save failure is still tracked separately because legacy markers cannot identify their author.
+
+Desktop home tracks anonymous activity through a beacon when accepted. Session-backed events need a Bearer header, so they use fetch with keepalive. This preserves both existing endpoints and payloads. Browser cases verify cookie-only and expired routing, session replacement and clearance during a held save, and delivery when the browser rejects a beacon.

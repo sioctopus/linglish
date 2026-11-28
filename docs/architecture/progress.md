@@ -141,3 +141,13 @@ Landing, Today and first-lesson entry now use the same credential owner. First-l
 The browser tests reproduced two user-visible failures. Landing ignored Cookie-only accounts, and Today cleared a newer sign-in when a held request from the previous account returned 401. The review also caught a ban received after request replay and fallback analytics using a replacement account. Updated tests verify same-session ban handling, exact rejected-access ownership, Cookie sign-out, and anonymous attribution after replacement.
 
 The backend suite passed 1,567 tests with 36 skips. All 57 browser checks passed. The asset gates cover the manager and all three first-lesson consumers. The next entry scope is the device router, onboarding and desktop analytics.
+
+## Batch 20. Session ownership at the router, survey and desktop home
+
+The root router and desktop home tracking now use the browser session owner. The router accepts cookie-backed access and discards expired access without renewal. Anonymous router links retain their campaign values. Desktop home sends authenticated analytics with a Bearer header and uses an anonymous fetch if a beacon cannot be queued.
+
+The survey snapshots the chosen level, goal and minutes before requesting a profile update. Browser preferences, completion analytics and navigation require the initiating session to remain current. A rotation within the same session is accepted. Replacement or sign-out interrupts completion and asks the learner to confirm the account before retrying. The visit that began anonymously still saves its preferences for later registration or login.
+
+An independent review identified the lost-owner and authenticated beacon paths. Chromium reproduced both and checks the corrected paths, including a deliberate retry from the replacement account and matching server, browser and tracking preferences. The source gate verifies manager load order and rules out raw credential aliases on all three pages. The backend suite passed 1,568 tests with 36 skips. All 61 browser checks passed.
+
+The browser-wide pending profile flag still affects both Today layouts and the auth forms. Its current-account association and conditional cleanup require a separate storage and caller migration.

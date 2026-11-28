@@ -483,20 +483,7 @@
     }
 
     function readAuthToken() {
-      const keys = ['authToken', 'linglish_token'];
-      for (const key of keys) {
-        try {
-          const value = localStorage.getItem(key);
-          if (value && value !== 'null' && value !== 'undefined') return value;
-        } catch (_) {}
-      }
-      for (const key of keys) {
-        try {
-          const value = sessionStorage.getItem(key);
-          if (value && value !== 'null' && value !== 'undefined') return value;
-        } catch (_) {}
-      }
-      return null;
+      return window.AuthManager?.getToken() ?? null;
     }
 
     function currentParams() {

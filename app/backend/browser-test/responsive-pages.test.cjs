@@ -522,6 +522,138 @@ for (const diagnostic of ['quick-fix.html', 'test-auth.html']) {
   });
 }
 
+test('router follows managed cookie access and discards expired access without refresh', { timeout: 15000 }, async (t) => {
+  for (const [expires, expected] of [[4102444800, '/today.html'], [1, '/landing.html']]) {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+    t.after(() => context.close());
+    const token = 'eyJhbGciOiJub25lIn0.' + Buffer.from(JSON.stringify({ sub: 7, sid: 'router-fixture', exp: expires })).toString('base64url') + '.fixture';
+    if (expires === 1) await context.addInitScript(value => localStorage.setItem('linglish_token', value), token);
+    else await context.addCookies([{ name: 'authToken', value: token, url: origin }]);
+    await context.route('**/*', route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin) return route.abort();
+      if (['/today.html', '/landing.html'].includes(url.pathname)) {
+        return route.fulfill({ contentType: 'text/html', body: '<title>Router destination</title>' });
+      }
+      if (route.request().method() !== 'GET') return route.fulfill({ json: { ok: true } });
+      return route.continue();
+    });
+    const page = await context.newPage();
+    await page.goto(origin + '/router.html?utm_campaign=managed_entry_fixture');
+    await page.waitForURL(url => url.pathname !== '/router.html', { timeout: 2500 });
+    assert.equal(new URL(page.url()).pathname, expected);
+    const params = new URL(page.url()).searchParams;
+    if (expires === 1) assert.equal(params.get('utm_campaign'), 'managed_entry_fixture');
+    else assert.equal(params.get('from'), 'router');
+  }
+});
+
+for (const transition of ['replacement', 'sign-out']) {
+  test('onboarding does not publish a held profile save after account ' + transition, { timeout: 15000 }, async (t) => {
+    const context = await browser.newContext({ serviceWorkers: 'block' });
+    t.after(() => context.close());
+    const credential = sub => 'eyJhbGciOiJub25lIn0.' + Buffer.from(JSON.stringify({
+      sub, sid: 'onboarding-fixture-' + sub, exp: 4102444800,
+    })).toString('base64url') + '.fixture';
+    const original = credential(7);
+    const replacement = credential(9);
+    await context.addInitScript(token => sessionStorage.setItem('authToken', token), original);
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    t.after(release);
+    let releaseRetry;
+    const heldRetry = new Promise(resolve => { releaseRetry = resolve; });
+    t.after(releaseRetry);
+    const events = [];
+    await context.route('**/*', async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== origin) return route.abort();
+      if (url.pathname === '/auth/profile' && request.method() === 'PUT') {
+        await (request.headers().authorization === 'Bearer ' + original ? held : heldRetry);
+      }
+      if (url.pathname === '/index-desktop.html') {
+        return route.fulfill({ contentType: 'text/html', body: '<title>Training destination</title>' });
+      }
+      if (['/events', '/track/event'].includes(url.pathname)) events.push(request.postDataJSON());
+      if (request.method() !== 'GET') return route.fulfill({ json: { ok: true } });
+      return route.continue();
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(4000);
+    await page.goto(origin + '/welcome.html');
+    const request = page.waitForRequest(req => new URL(req.url()).pathname === '/auth/profile');
+    const saving = page.evaluate(() => {
+      selectedGoal = 'daily';
+      selectedMinutes = 15;
+      selectedLevel = 'beginner';
+      return persistOnboardingProfile();
+    });
+    assert.equal((await request).headers().authorization, 'Bearer ' + original);
+    if (transition === 'replacement') {
+      assert.equal(await page.evaluate(token => AuthManager.saveLogin({ access_token: token }, false), replacement), true);
+    } else {
+      await page.evaluate(() => AuthManager.clearToken({ skipRevoke: true, skipMediaSession: true }));
+    }
+    release();
+    assert.equal(await saving, null);
+    assert.match(await page.locator('#save-plan-desc').textContent(), /登录状态已变化/);
+    assert.equal(await page.evaluate(() => localStorage.getItem('linglish_onboarding_done')), null);
+    assert.equal(events.some(event => event.event_name === 'onboarding_completed'), false);
+    assert.equal(await page.evaluate(() => AuthManager.getToken()), transition === 'replacement' ? replacement : null);
+    assert.equal(await page.evaluate(() => localStorage.getItem('linglish_onboarding_pending_profile_sync')), null);
+    if (transition === 'sign-out') return;
+
+    await page.evaluate(() => goToStep(steps.length - 1));
+    const [retry] = await Promise.all([
+      page.waitForRequest(req => new URL(req.url()).pathname === '/auth/profile'),
+      page.locator('#savePlanBtn').click(),
+    ]);
+    assert.equal(retry.headers().authorization, 'Bearer ' + replacement);
+    assert.deepEqual(retry.postDataJSON(), { level: 'beginner', daily_goal: 15, interests: ['daily'] });
+    await page.evaluate(() => {
+      selectedGoal = 'travel';
+      selectedMinutes = '25';
+    });
+    const completion = page.waitForRequest(req => req.method() === 'POST' &&
+      req.postDataJSON()?.event_name === 'onboarding_completed');
+    releaseRetry();
+    const completed = await completion;
+    assert.equal(completed.headers().authorization, 'Bearer ' + replacement);
+    assert.equal(completed.postDataJSON().properties.goal, 'daily');
+    assert.equal(completed.postDataJSON().properties.daily_goal, 15);
+    assert.equal(completed.postDataJSON().properties.profile_synced, true);
+    await page.waitForURL(url => url.pathname === '/index-desktop.html');
+    assert.equal(new URL(page.url()).searchParams.get('from'), 'onboarding_save_plan');
+    assert.equal(await page.evaluate(() => localStorage.getItem('linglish_onboarding_goal')), 'daily');
+  });
+}
+
+test('desktop home sends managed Bearer tracking and falls back if an anonymous beacon is rejected', { timeout: 15000 }, async (t) => {
+  const context = await contextFor(t, 1280, 800);
+  await context.addInitScript(() => {
+    navigator.sendBeacon = () => false;
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(3500);
+  await page.goto(origin + '/index-desktop.html');
+  const token = await page.evaluate(() => AuthManager.getToken());
+  assert.ok(token);
+  for (const mode of ['signed_in', 'guest']) {
+    if (mode === 'guest') {
+      await page.evaluate(() => AuthManager.clearToken({ skipRevoke: true, skipMediaSession: true }));
+    }
+    const [event] = await Promise.all([
+      page.waitForRequest(request => request.method() === 'POST' &&
+        request.postDataJSON()?.properties?.fixture_mode === mode),
+      page.evaluate(value => trackEvent('click', { fixture_mode: value }), mode),
+    ]);
+    assert.equal(new URL(event.url()).pathname, mode === 'signed_in' ? '/events' : '/track/event');
+    assert.equal(event.headers().authorization, mode === 'signed_in' ? 'Bearer ' + token : undefined);
+    assert.equal(event.postDataJSON().properties.page, 'index-desktop');
+  }
+});
+
 test('landing shows a cookie-backed account and waits for managed sign-out', { timeout: 15000 }, async (t) => {
   const context = await browser.newContext({ serviceWorkers: 'block' });
   t.after(() => context.close());
