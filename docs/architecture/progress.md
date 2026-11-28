@@ -49,3 +49,11 @@ The backend suite passed 1,514 tests with 36 skipped, and all 45 browser checks 
 The mobile guard, Arena, Explore and Vocabulary Power now receive access credentials through `AuthManager`. The guard waits for readiness, supports layout previews and delegates sign-out before clearing auxiliary display preferences. Vocabulary Power no longer duplicates or promotes credentials across storage tiers. Account profile lookup runs separately from vocabulary controls and list loading.
 
 The loopback browser checks session-only startup, a suspended profile request, access rotation and a single refresh revocation and media cleanup on sign-out. The independent review verified the load order on all nine adapter pages. The backend suite passed 1,518 tests with 36 skipped. All 46 browser checks passed. Next, migrate the remaining page-specific mobile credential reads in Today, League, Treasure, Stats, More and the older vocabulary page.
+
+## Batch 8. Mobile learning page credential reads
+
+Migrated all six identified page-specific readers to `AuthManager`. League no longer sends a null bearer value when access is session-scoped. Today now uses the same credential for profile, review-queue counts, feedback and gamification requests. Treasure, Stats, More and the older vocabulary page keep their existing request policies and use the owner for credentials. Removed the More page log of the account profile response.
+
+The browser check reproduced the League failure before migration, then verified authenticated requests and session-only storage across four pages. The independent review checked script order and cache versions and prompted correction of the League response fixture. The backend suite passed 1,518 tests with 36 skipped, and all 47 browser checks passed. The finalized browser fixture passed in a separate run that also checked for uncaught page errors.
+
+The next shared-script slice can start with page tracking and gamification. The initial HTML inventory found `AuthManager` on all 19 direct page-tracker consumers and all five gamification consumers. Confirm executable script ordering and anonymous and authenticated behavior before removing their raw credential reads. Guest sign-out, dictionaries and the reader/practice controllers have separate state and compatibility contracts to verify.

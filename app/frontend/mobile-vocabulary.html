@@ -602,7 +602,7 @@
   <script>
     const API_BASE = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' || window.location.port === '4000' ? 'http://localhost:4000' : '';
 
-    const token = localStorage.getItem('linglish_token') || sessionStorage.getItem('linglish_token') || localStorage.getItem('authToken') || sessionStorage.getItem('authToken');
+    const token = window.AuthManager?.getToken();
     if (!token) {
       alert('请先登录');
       window.location.href = './mobile-auth.html';
@@ -1001,8 +1001,7 @@
 
       // 使用后端高质量 TTS 服务
       try {
-        const token = localStorage.getItem('linglish_token') || sessionStorage.getItem('linglish_token')
-          || localStorage.getItem('authToken') || sessionStorage.getItem('authToken');
+        const token = window.AuthManager?.getToken();
         if (token) {
           const res = await fetch(`${API_BASE}/tts/generate`, {
             method: 'POST',

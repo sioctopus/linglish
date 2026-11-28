@@ -69,7 +69,7 @@
   }
 
   async function postFeedback(payload) {
-    const token = localStorage.getItem('linglish_token');
+    const token = getToken();
     if (!token) return false;
     try {
       const r = await fetch(`${API_BASE}/api/learning/plan-feedback`, {
@@ -151,7 +151,7 @@
   }
 
   async function loadDueCount() {
-    const token = localStorage.getItem('linglish_token');
+    const token = getToken();
     if (!token) return null;
     try {
       const r = await fetch('/vocab/review-queue?limit=50', {
@@ -164,7 +164,7 @@
   }
 
   async function loadServerGamify(selfUserId) {
-    const token = localStorage.getItem('linglish_token');
+    const token = getToken();
     if (!token) return;
     const headers = { Authorization: `Bearer ${token}` };
     const safeJson = r => (r && r.ok ? r.json() : null);
@@ -259,31 +259,7 @@
   }
 
   function getToken() {
-    const keys = ['linglish_token', 'authToken'];
-    for (const k of keys) {
-      try {
-        const v = localStorage.getItem(k);
-        if (v && v !== 'null' && v !== 'undefined') return v;
-      } catch (_) { }
-    }
-    for (const k of keys) {
-      try {
-        const v = sessionStorage.getItem(k);
-        if (v && v !== 'null' && v !== 'undefined') return v;
-      } catch (_) { }
-    }
-    try {
-      const am = window.authManager;
-      if (am && typeof am.getToken === 'function') {
-        const v = am.getToken();
-        if (v) return v;
-      }
-      if (am && typeof am.getUserInfo === 'function') {
-        const info = am.getUserInfo();
-        if (info && info.token) return info.token;
-      }
-    } catch (_) { }
-    return null;
+    return window.AuthManager?.getToken() || null;
   }
 
   function headers(token) {

@@ -19,9 +19,10 @@ function extractQueueBlock(source) {
 }
 
 function makeQueueSandbox(block, { post }) {
-  const store = { linglish_token: 'test-token' };
+  const store = {};
   const context = {
     API_BASE: '',
+    getToken: () => 'test-token',
     localStorage: {
       getItem: (k) => (k in store ? store[k] : null),
       setItem: (k, v) => { store[k] = String(v); },

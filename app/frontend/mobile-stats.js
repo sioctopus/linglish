@@ -5,22 +5,12 @@
 
 const API_BASE = '';
 
-// Read stored authentication token
-function readStoredToken() {
-  return (
-    localStorage.getItem('authToken') ||
-    localStorage.getItem('linglish_token') ||
-    sessionStorage.getItem('authToken') ||
-    sessionStorage.getItem('linglish_token')
-  );
-}
-
 // API fetch helper
 async function apiFetch(path, options = {}) {
   const headers = options.headers ? { ...options.headers } : {};
   headers['Content-Type'] = 'application/json';
 
-  const token = readStoredToken();
+  const token = window.AuthManager?.getToken();
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }

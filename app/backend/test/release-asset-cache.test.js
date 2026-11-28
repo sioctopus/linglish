@@ -15,6 +15,10 @@ const correctedAssets = new Set([
   '/js/video-reader/main.js',
   '/js/mobile-power-app.js',
   '/mobile-auth.js',
+  '/js/mobile-today.js',
+  '/js/pages/mobile-league.js',
+  '/mobile-stats.js',
+  '/mobile-treasure.js',
   '/i18n.js',
 ]);
 

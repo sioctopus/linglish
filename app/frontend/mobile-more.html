@@ -247,10 +247,7 @@
     (async function initUserInfo() {
       try {
         // Check if user is logged in
-        const token = localStorage.getItem('linglish_token') ||
-                     localStorage.getItem('authToken') ||
-                     sessionStorage.getItem('linglish_token') ||
-                     sessionStorage.getItem('authToken');
+        const token = window.AuthManager?.getToken();
 
         if (!token) {
           console.log('[Mobile More] No token found');
@@ -276,7 +273,6 @@
         }
 
         const user = await response.json();
-        console.log('[Mobile More] User data:', user);
 
         // Extract display name
         let displayName = 'User';

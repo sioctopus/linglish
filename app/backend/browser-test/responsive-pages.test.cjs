@@ -407,3 +407,47 @@ test('mobile vocabulary keeps the non-remembered session scoped and signs out th
   assert.deepEqual(await page.evaluate(() => ['authToken', 'linglish_token', 'linglish_refresh_token'].map(key => sessionStorage.getItem(key))),
     [null, null, null]);
 });
+
+test('mobile learning pages use a session-only credential for their requests', { timeout: 30000 }, async (t) => {
+  const context = await browser.newContext({ ...devices['iPhone 14'], serviceWorkers: 'block' });
+  t.after(() => context.close());
+  const payload = Buffer.from(JSON.stringify({ sub: 'fixture', exp: 4102444800 })).toString('base64url');
+  const token = 'eyJhbGciOiJub25lIn0.' + payload + '.fixture';
+  await context.addInitScript(({ origin, token }) => {
+    window.API_BASE = origin;
+    sessionStorage.setItem('authToken', token);
+  }, { origin, token });
+
+  await context.route('**/*', route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin !== origin) return route.abort();
+    if (['fetch', 'xhr'].includes(request.resourceType()) && !/\.(js|css|html|json)$/.test(url.pathname)) {
+      if (url.pathname === '/users/me') {
+        return route.fulfill({ json: { id: 7, username: 'Fixture Learner', level: 'beginner' } });
+      }
+      if (url.pathname === '/api/league/status') return route.fulfill({ json: null });
+      if (url.pathname === '/api/league/tiers') return route.fulfill({ json: [] });
+      return route.fulfill({ json: { items: [] } });
+    }
+    return route.continue();
+  });
+
+  const page = await context.newPage();
+  const pageErrors = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  for (const [pagePath, endpoint] of [
+    ['/mobile-league.html', '/api/league/status'],
+    ['/mobile-today.html', '/vocab/review-queue'],
+    ['/mobile-treasure.html', '/training/stats'],
+    ['/mobile-stats.html', '/events'],
+  ]) {
+    const [request] = await Promise.all([
+      page.waitForRequest(req => new URL(req.url()).pathname === endpoint && req.method() === 'GET', { timeout: 7000 }),
+      page.goto(origin + pagePath),
+    ]);
+    assert.equal(request.headers().authorization, 'Bearer ' + token, pagePath);
+    assert.equal(await page.evaluate(() => localStorage.getItem('linglish_token')), null, pagePath);
+    assert.deepEqual(pageErrors, [], pagePath);
+  }
+});

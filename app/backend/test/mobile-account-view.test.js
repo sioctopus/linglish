@@ -84,7 +84,11 @@ test('mobile sign-out waits for the credential owner before leaving the page', a
 });
 
 test('migrated mobile account consumers delegate credential storage to AuthManager', () => {
-  for (const file of ['mobile-auth.js', 'js/mobile-power-app.js', 'mobile-explore.html', 'mobile-arena.html']) {
+  for (const file of [
+    'mobile-auth.js', 'js/mobile-power-app.js', 'mobile-explore.html', 'mobile-arena.html',
+    'js/mobile-today.js', 'js/pages/mobile-league.js', 'mobile-stats.js', 'mobile-treasure.js',
+    'mobile-more.html', 'mobile-vocabulary.html',
+  ]) {
     const text = fs.readFileSync(path.join(frontend, file), 'utf8');
     assert.doesNotMatch(text, /['"](?:authToken|linglish_token|linglish_refresh_token)['"]|(?:document\.cookie)/, file);
   }

@@ -71,3 +71,13 @@ The mobile guard initialized a second credential reader and sign-out path. Vocab
 These pages use `window.AuthManager` for access and credential clearing. The mobile guard keeps the login destination, layout preview and cleanup of auxiliary account display fields. Explore's early header runs before that guard's deferred script and reaches the manager directly. Vocabulary Power follows the active credential and resolves the profile when authenticated.
 
 Tests enforce the boundary for the four migrated consumers. A loopback browser case follows a non-remembered session through vocabulary initialization, token rotation and sign-out. It checks refresh revocation and media session cleanup before redirect.
+
+## 008. Mobile learning pages inherit the manager's credential policy
+
+**Status:** Implemented for Today, League, Treasure, Stats, More and the older vocabulary page.
+
+Some mobile readers explicitly selected persistent storage. A non-remembered account could enter League and still send `Bearer null`. Today could read a session token for its profile but omit it for recommendations feedback and review counts. Other readers used incompatible alias precedence.
+
+All six pages already load `AuthManager` before their page scripts. Each migrated caller uses it before its existing requests. The page-specific clients keep their endpoint, request and response policies. The older vocabulary page still collects its list credential on startup and resolves its speech request credential separately. Long-lived page state and request retries have their own migration scope.
+
+The shared gamification and tracking scripts also run on desktop and still need their own checks. The boundary test covers ten migrated mobile readers. The loopback browser verifies that League, Today, Treasure and Stats send the session credential and leave durable access storage empty. Revised source and preload URLs are checked in the asset suite.
