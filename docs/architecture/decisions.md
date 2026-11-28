@@ -143,3 +143,13 @@ The form duplicated storage probing, credential alias reads, credential writes a
 Cached navigation requires a usable result from the manager's renewal path. An explicit account submit owns navigation from that point, including when the submit fails before cached renewal resolves. Password rejection leaves the manager's existing session state intact. The account form keeps its validated return path, OAuth completion and registration-conflict behavior.
 
 Behavioral tests cover renewable and expired cached access, two timings for a competing password submit, and login in a browser with unavailable local preferences. A boundary check prevents the mobile form from regaining direct credential aliases. The desktop form, implicit legacy capture and cross-tab media coordination retain their separate migration items.
+
+## 015. Credential responses are installed by their callers
+
+**Status:** Implemented across browser credential-issuing requests.
+
+The fetch wrapper used to clone successful responses and write the refresh credential to persistent storage. A sign-in with Remember unchecked therefore briefly used a durable value before its form chose a session-scoped store. Password and registration forms, the desktop modal, the modular app and OAuth already pass the full response to `saveLogin`. The two browser diagnostic pages used an access alias and relied on the wrapper for refresh data.
+
+Both diagnostic pages now use `saveLogin` for access and refresh, read status through the manager and confirm that their local reset signs out the browser. A repository search found no reference to Today's guest writer, and the server's guest endpoint is disabled. Removed that writer and the wrapper's successful-response capture. The wrapper retains device identification and its existing authorization response policy. Direct refresh continues inside the manager.
+
+Lifecycle cases verify that reading login, register and OAuth responses leaves credential storage unchanged until explicit installation. Chromium exercises each diagnostic form against a loopback fixture. The asset gate requires the new revision for all AuthManager loads.

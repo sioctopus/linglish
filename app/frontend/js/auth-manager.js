@@ -284,16 +284,6 @@
             && String(before.sub) === String(after.sub) && before.sid === after.sid;
     }
 
-    async function captureIssuedSession(response, revision) {
-        if (!response || typeof response.clone !== 'function') return;
-        try {
-            const data = await response.clone().json();
-            if (revision !== credentialRevision || !data || typeof data !== 'object') return;
-            if (data.device_id) writeDeviceId(data.device_id);
-            if (data.refresh_token) writeRefresh(data.refresh_token, true);
-        } catch (_) { }
-    }
-
     function startCredentialChange() {
         refreshInFlight = null;
         terminalFailure = null;
@@ -562,15 +552,15 @@
             const pathname = sameOriginPath(input);
             if (pathname === null) return originalFetch(input, init);
             const revision = credentialRevision;
-            const issuesSession = isSessionEndpoint(pathname);
+            const sessionRequest = isSessionEndpoint(pathname);
             const signsOut = /\/auth\/logout$/.test(pathname);
-            const sentAccess = !issuesSession && !signsOut ? requestAccess(input, init) : null;
+            const sentAccess = !sessionRequest && !signsOut ? requestAccess(input, init) : null;
             const owner = sentAccess || (authFailureHandler ? readRawAccess() || readRefresh() : null);
             let retryInput = input;
             try { if (sentAccess && typeof input?.clone === 'function') retryInput = input.clone(); }
             catch (_) { retryInput = null; }
 
-            const nextInit = issuesSession || signsOut
+            const nextInit = sessionRequest || signsOut
                 ? Object.assign({}, init, {
                     headers: (function () {
                         const headers = new Headers((init && init.headers) || (input && input.headers) || undefined);
@@ -584,7 +574,6 @@
                     await reportAuthFailure(response, pathname, revision, owner, sentAccess);
                     return response;
                 }
-                if (response?.ok && issuesSession) await captureIssuedSession(response, revision);
                 const current = response?.status === 401 && sentAccess ? readRawAccess() : null;
                 if (response?.status === 401 && retryInput && sameAccessSession(sentAccess, current || readRefresh())) {
                     const renewed = current !== sentAccess && current && !accessExpired(current)

@@ -284,6 +284,10 @@ test('diagnostic pages expose useful state but no token previews or full authent
   assert.doesNotMatch(combined, /Token Preview|预览\s*:/i);
   assert.doesNotMatch(combined, /console\.log\s*\(\s*['"](?:Response data|Login response|Token received)/i);
   assert.doesNotMatch(testAuth, /localStorage\.getItem\s*\(\s*key\s*\)/);
+  for (const diagnostic of [quickFix, testAuth]) {
+    assert.match(diagnostic, /await window\.AuthManager\.saveLogin\(data, true\)/);
+    assert.doesNotMatch(diagnostic, /['"](?:authToken|linglish_token|linglish_refresh_token)['"]/);
+  }
   assert.match(combined, /localStorage/i);
   assert.match(combined, /Cookies Enabled|Cookies 启用/i);
 });

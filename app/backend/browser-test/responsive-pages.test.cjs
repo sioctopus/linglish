@@ -409,6 +409,51 @@ for (const [width, height] of [[360, 640], [1280, 800]]) {
   });
 }
 
+for (const diagnostic of ['quick-fix.html', 'test-auth.html']) {
+  test(`${diagnostic} installs the complete diagnostic sign-in through AuthManager`, { timeout: 15000 }, async (t) => {
+    const context = await browser.newContext({ serviceWorkers: 'block' });
+    t.after(() => context.close());
+    const token = 'eyJhbGciOiJub25lIn0.' + Buffer.from(JSON.stringify({ sub: 7, exp: 4102444800 })).toString('base64url') + '.fixture';
+    const refresh = 'fixture-diagnostic-refresh';
+    const requests = [];
+    await context.route('**/*', route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== origin) return route.abort();
+      if (url.pathname === '/auth/login') {
+        requests.push(request.headers());
+        return route.fulfill({ json: { access_token: token, refresh_token: refresh } });
+      }
+      return route.continue();
+    });
+
+    const page = await context.newPage();
+    await page.goto(origin + '/' + diagnostic);
+    if (diagnostic === 'quick-fix.html') {
+      await page.locator('#email').fill('fixture@example.invalid');
+      await page.locator('#password').fill('fixture-password');
+      await page.locator('button[type=submit]').click();
+      await page.locator('#result.success').waitFor();
+    } else {
+      const replies = ['fixture@example.invalid', 'fixture-password'];
+      page.on('dialog', dialog => {
+        void dialog.accept(dialog.type() === 'prompt' ? replies.shift() : undefined);
+      });
+      await page.getByRole('button', { name: /Test Login/ }).click();
+      await page.waitForFunction(() => document.querySelector('#test-results')?.textContent.includes('Token Status: FOUND'));
+    }
+
+    assert.equal(requests.length, 1);
+    assert.match(requests[0]['x-linglish-device'], /^[a-z0-9]{32}$/);
+    const session = await page.evaluate(() => [
+      window.AuthManager.getToken(),
+      localStorage.getItem('authToken'),
+      localStorage.getItem('linglish_refresh_token'),
+    ]);
+    assert.deepEqual(session, [token, token, refresh]);
+  });
+}
+
 test('mobile vocabulary keeps the non-remembered session scoped and signs out through AuthManager', { timeout: 30000 }, async (t) => {
   const context = await browser.newContext({ ...devices['iPhone 14'], serviceWorkers: 'block' });
   t.after(() => context.close());

@@ -105,3 +105,9 @@ The backend suite passed 1,540 tests with 36 skips. All 50 browser checks passed
 Integrated public main at `809711e`. The starter layout, audio and microphone coordination, and pending-profile analytics remain intact. The combined browser journey verifies the same visitor identity from the entry route through login and back to the next sentence, including while the returning profile is still pending. Landing and Today keep the current shared asset revisions.
 
 The combined tree passed 1,540 backend tests with 36 skips and all 50 browser checks. The integration was reviewed independently.
+
+## Batch 15. Explicit browser session issuance
+
+Confirmed that the global fetch wrapper wrote the refresh credential to persistent storage before a form applied its Remember preference. Migrated both diagnostic login pages to the full session installer. Removed the obsolete Today guest writer and implicit successful-response capture. Auth requests still carry their device header and responses stay available to their callers.
+
+The independent review traced the issued payload through desktop, mobile, modal, legacy app, OAuth and diagnostic forms. The backend suite passed 1,542 tests with 36 skips. All 52 browser checks passed, including both migrated diagnostic pages. Renewals and explicit credential installs still need a shared commit policy when media teardown is pending.

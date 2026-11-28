@@ -76,8 +76,8 @@ test('all AuthManager preloads and scripts use a single revision newer than the 
       const url = new URL(match[1], 'https://app.example.test/' + path.relative(frontend, file).split(path.sep).join('/'));
       if (url.origin !== 'https://app.example.test' || url.pathname !== '/js/auth-manager.js') continue;
       const revision = url.searchParams.get('v');
-      assert.ok(/^\d{10}$/.test(revision || '') && Number(revision) > 2026103101,
-        path.relative(frontend, file) + ' must expire cached access storage code');
+      assert.ok(/^\d{10}$/.test(revision || '') && Number(revision) >= 2026112710,
+        path.relative(frontend, file) + ' must expire cached implicit session capture code');
       revisions.add(revision);
     }
   }

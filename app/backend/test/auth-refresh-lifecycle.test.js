@@ -364,22 +364,17 @@ test('a credential install waiting for media cleanup cannot restore a cleared se
   assert.equal(h.manager.getToken(), null);
 });
 
-test('a late credential-issuance body does not restore refresh storage after clearance', async () => {
-  let releaseBody;
-  let beginCapture;
-  const body = new Promise(resolve => { releaseBody = resolve; });
-  const capturing = new Promise(resolve => { beginCapture = resolve; });
+test('observing a login response after clearance does not restore credentials', async () => {
+  let release;
+  const response = new Promise(resolve => { release = resolve; });
   const h = harness({
-    fetch: async () => ({
-      ok: true, status: 200,
-      clone: () => ({ json: () => { beginCapture(); return body; } }),
-    }),
+    initial: { authToken: jwt(1_800_003_600), linglish_refresh_token: 'previous-refresh' },
+    fetch: () => response,
   });
   const login = h.sandbox.fetch('/auth/login', { method: 'POST' });
-  await capturing;
   await h.manager.clearToken({ skipRevoke: true, skipMediaSession: true });
-  releaseBody({ access_token: jwt(1_800_003_600), refresh_token: 'late-login-refresh' });
-  await login;
+  release(new Response(JSON.stringify({ access_token: jwt(1_800_007_200), refresh_token: 'late-login-refresh' })));
+  assert.equal((await (await login).json()).refresh_token, 'late-login-refresh');
   assert.equal(h.manager.getToken(), null);
   assert.equal(h.local.getItem('linglish_refresh_token'), null);
 });
@@ -431,26 +426,31 @@ test('a protected response is not retried across subjects when a different tab s
   assert.equal(h.manager.getToken(), otherAccount);
 });
 
-test('legacy access-only consumers receive the issued refresh metadata before installing access', async () => {
-  let releaseBody;
-  let beginCapture;
-  const body = new Promise(resolve => { releaseBody = resolve; });
-  const capturing = new Promise(resolve => { beginCapture = resolve; });
-  const data = { access_token: jwt(1_800_003_600), refresh_token: 'issued-refresh' };
-  const h = harness({
-    fetch: async () => ({
-      ok: true, status: 200, json: async () => data,
-      clone: () => ({ json: () => { beginCapture(); return body; } }),
-    }),
+for (const endpoint of ['/auth/login', '/auth/register', '/auth/oauth/session']) {
+  test(`${endpoint} leaves issuance to the explicit session installer`, async () => {
+    const existingDevice = 'fixture-existing-device';
+    const payload = { access_token: jwt(1_800_003_600), refresh_token: 'issued-refresh', device_id: 'fixture-issued-device' };
+    const h = harness({
+      initial: { linglish_device_id: existingDevice },
+      fetch: async () => new Response(JSON.stringify(payload)),
+    });
+
+    const result = await h.sandbox.fetch(endpoint, { method: 'POST' });
+    assert.equal(h.requests[0].init.headers.get('X-Linglish-Device'), existingDevice);
+    assert.equal(h.local.getItem('linglish_refresh_token'), null);
+    assert.equal(h.local.getItem('linglish_device_id'), existingDevice);
+    assert.equal(h.session.getItem('linglish_refresh_token'), null);
+    assert.equal(h.manager.getToken(), null);
+    const data = await result.json();
+    assert.deepEqual(data, payload);
+
+    assert.equal(await h.manager.saveLogin(data, false), true);
+    assert.equal(h.local.getItem('linglish_device_id'), payload.device_id);
+    assert.equal(h.local.getItem('linglish_refresh_token'), null);
+    assert.equal(h.session.getItem('linglish_refresh_token'), payload.refresh_token);
+    assert.equal(h.manager.getToken(), payload.access_token);
   });
-  const installed = h.sandbox.fetch('/auth/login', { method: 'POST' })
-    .then(response => response.json()).then(result => h.manager.setToken(result.access_token, true));
-  await capturing;
-  releaseBody(data);
-  assert.equal(await installed, true);
-  assert.equal(h.local.getItem('linglish_refresh_token'), 'issued-refresh');
-  assert.equal(h.manager.getToken(), data.access_token);
-});
+}
 
 test('authenticated page requests refresh a 401 once and retry with the rotated credential', async () => {
   let requests = 0;

@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <script src="./js/auth-manager.js?v=2026112709"></script>
+  <script src="./js/auth-manager.js?v=2026112710"></script>
 <script src="./js/nav-back.js?v=1"></script>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -59,7 +59,7 @@
 
     <h2>Actions</h2>
     <button onclick="runTests()">🔄 Refresh Tests</button>
-    <button onclick="clearStorage()">🗑️ Clear localStorage</button>
+    <button onclick="clearStorage()">🗑️ Clear session and localStorage</button>
     <button onclick="testLogin()">🔑 Test Login</button>
     <button onclick="location.href='./index.html'">← Back to Home</button>
 
@@ -77,8 +77,7 @@
       </div>`;
 
       // Test 2: Check token
-      const token = localStorage.getItem('linglish_token');
-      const tokenExists = token && token !== 'null' && token !== 'undefined';
+      const tokenExists = Boolean(window.AuthManager.getToken());
       html += `<div class="status ${tokenExists ? 'success' : 'error'}">
         ${tokenExists ? '✓' : '✗'} Token Status: <strong>${tokenExists ? 'FOUND' : 'NOT FOUND'}</strong>
       </div>`;
@@ -104,10 +103,11 @@
       results.innerHTML = html;
     }
 
-    function clearStorage() {
-      if (confirm('Clear all localStorage data?')) {
+    async function clearStorage() {
+      if (confirm('Clear this browser’s sign-in and all localStorage data?')) {
+        await window.AuthManager.clearToken({ skipRevoke: true });
         localStorage.clear();
-        alert('localStorage cleared!');
+        alert('Sign-in and localStorage cleared.');
         runTests();
       }
     }
@@ -127,13 +127,13 @@
 
         const data = await response.json();
 
-        if (response.ok) {
-          localStorage.setItem('linglish_token', data.access_token);
-          alert('Login successful! Token saved.');
-          runTests();
-        } else {
+        if (!response.ok) {
           alert('Login failed: ' + (data.message || 'Unknown error'));
+          return;
         }
+        if (!await window.AuthManager.saveLogin(data, true)) throw new Error('The browser could not save this session.');
+        alert('Login successful! Session saved.');
+        runTests();
       } catch (err) {
         alert('Login error: ' + err.message);
         console.error(err);

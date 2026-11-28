@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html>
 <head>
-  <script src="./js/auth-manager.js?v=2026112709"></script>
+  <script src="./js/auth-manager.js?v=2026112710"></script>
 <script src="./js/nav-back.js?v=1"></script>
   <meta charset="UTF-8">
   <title>Quick Login Fix</title>
@@ -65,7 +65,7 @@
     <form id="login-form">
       <input type="email" id="email" placeholder="Email" required>
       <input type="password" id="password" placeholder="Password" required>
-      <button type="submit">登录并保存 Token</button>
+      <button type="submit">登录并保存会话</button>
     </form>
 
     <div id="result" class="result"></div>
@@ -82,10 +82,9 @@
 
     // 检查初始状态
     function checkStatus() {
-      const token = localStorage.getItem('linglish_token');
       const statusDiv = document.getElementById('current-status');
 
-      if (token && token !== 'null' && token !== 'undefined') {
+      if (window.AuthManager.getToken()) {
         statusDiv.innerHTML = `
           ✅ <strong>Token 已保存</strong><br>
           <small>认证凭证存在，未显示敏感内容</small>
@@ -128,27 +127,11 @@
           throw new Error(data.message || '登录失败');
         }
 
-        // 保存 token
-        const token = data.access_token;
-
-        if (!token) {
-          throw new Error('服务器没有返回 token');
-        }
-
-        // 多次尝试保存
-        localStorage.setItem('linglish_token', token);
-
-        // 验证保存
-        const savedToken = localStorage.getItem('linglish_token');
-        console.log('Token saved:', savedToken ? 'YES' : 'NO');
-
-        if (savedToken !== token) {
-          throw new Error('Token 保存失败！可能是浏览器设置阻止了 localStorage');
-        }
+        if (!await window.AuthManager.saveLogin(data, true)) throw new Error('浏览器未能保存登录会话');
 
         resultDiv.innerHTML = `
           ✅ <strong>登录成功！</strong><br>
-          Token 已保存到 localStorage<br>
+          登录会话已保存<br>
           <button onclick="goToVideoReader()" style="margin-top: 10px;">前往视频页面</button>
         `;
         resultDiv.className = 'result success';
@@ -169,16 +152,16 @@
       }
     });
 
-    function clearAndReload() {
-      if (confirm('确定要清除 localStorage 并重新加载页面？')) {
+    async function clearAndReload() {
+      if (confirm('确定要清除本浏览器的登录和本地存储，并重新加载页面？')) {
+        await window.AuthManager.clearToken({ skipRevoke: true });
         localStorage.clear();
         location.reload();
       }
     }
 
     function goToVideoReader() {
-      const token = localStorage.getItem('linglish_token');
-      if (token && token !== 'null') {
+      if (window.AuthManager.getToken()) {
         window.location.href = './video-reader.html';
       } else {
         alert('请先登录！');
