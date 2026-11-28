@@ -1838,7 +1838,7 @@
         <h1 id="hero-title">Linglish</h1>
         <p class="hero-copy">今天先开口说 3 句英语。每句都有中文，可以试听，也可以自己跟读。</p>
         <figure class="hero-starter" id="hero-starter" hidden>
-          <figcaption>首课第一句</figcaption>
+          <figcaption>首课示例</figcaption>
           <blockquote id="hero-starter-line" lang="en"></blockquote>
           <p id="hero-starter-translation"></p>
         </figure>
@@ -2358,7 +2358,8 @@
     }
 
     const starterPreview = window.LinglishStarterSentence?.current(null);
-    if (starterPreview) {
+    const starterPreviewToken = readToken();
+    if (starterPreview && (!starterPreviewToken || window.AuthManager?.isTokenExpired(starterPreviewToken))) {
       document.getElementById('hero-starter-line').textContent = starterPreview.sentence;
       document.getElementById('hero-starter-translation').textContent = starterPreview.translation;
       document.getElementById('hero-starter').hidden = false;

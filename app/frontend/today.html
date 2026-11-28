@@ -1685,7 +1685,8 @@
 
     function getAudienceMode() {
       if (hasRegisteredAccount()) return 'logged_in';
-      return state.token || isTemporaryGuestUser() ? 'guest_token' : 'guest';
+      if (isTemporaryGuestUser()) return 'guest_token';
+      return state.token ? 'account_pending' : 'guest';
     }
 
     function getLocalDateKey() {
@@ -1965,11 +1966,12 @@
       const planData = plan.plan || {};
       const videos = planData.videos?.videos || [];
       const profile = plan.profile || {};
+      const mode = getAudienceMode();
       return {
         page: 'today',
         url: `${location.pathname}${location.search || ''}`,
-        mode: getAudienceMode(),
-        tier: getEffectiveTier(),
+        mode,
+        tier: mode === 'account_pending' ? null : getEffectiveTier(),
         level: normalizeLevel(plan.currentLevel?.level || params.get('level')),
         entry_level: params.has('level') ? normalizeLevel(params.get('level')) : null,
         estimated_minutes: Number(plan.estimatedMinutes || 15),
@@ -2109,6 +2111,10 @@
       if (!link.hidden) link.href = buildAuthHref({ mode: 'register', source: 'starter_continue' });
     }
 
+    function stopStarterAudio() {
+      try { window.speechSynthesis?.cancel(); } catch (_) {}
+    }
+
     function settleStarterSentence(recognized) {
       const item = starterState();
       const line = document.getElementById('starter-line');
@@ -2116,6 +2122,7 @@
       const panel = document.getElementById('starter-sentence');
       if (!item || !line || item.finished || panel.dataset.answered === 'true' || Number(panel.dataset.index) !== item.index) return;
       panel.dataset.answered = 'true';
+      stopStarterAudio();
       const selfReported = recognized === null;
       let result = '已记录自行跟读。';
       if (!selfReported) {
@@ -2149,6 +2156,7 @@
       const record = document.getElementById('starter-record');
       const item = starterState();
       if (!Recognition || record.disabled || !item || item.finished) return;
+      stopStarterAudio();
       const listen = document.getElementById('starter-listen');
       const note = document.getElementById('starter-note');
       const sentenceNumber = item.index + 1;

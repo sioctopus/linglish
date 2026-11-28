@@ -226,10 +226,15 @@ for (const [width, height] of [[360, 640], [1280, 800]]) {
     await context.addInitScript((simulateDenial) => {
       window.API_BASE = location.origin;
       window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
-      window.speechSynthesis.speak = utterance => { window.fixtureSpoken = utterance.text; };
+      window.speechSynthesis.speak = utterance => {
+        window.fixtureSpoken = utterance.text;
+        window.fixtureSpeechActive = true;
+      };
+      window.speechSynthesis.cancel = () => { window.fixtureSpeechActive = false; };
       window.SpeechRecognition = undefined;
       window.webkitSpeechRecognition = simulateDenial ? class {
         start() {
+          window.fixtureSpeechDuringRecognition = window.fixtureSpeechActive;
           if (window.fixtureRecognitionStarted) return;
           window.fixtureRecognitionStarted = true;
           this.onerror({ error: 'not-allowed' });
@@ -265,7 +270,7 @@ for (const [width, height] of [[360, 640], [1280, 800]]) {
         return route.fulfill({ status: 409, json: { message: 'EMAIL_ALREADY_EXISTS' } });
       }
       if (['fetch', 'xhr'].includes(request.resourceType()) && !/\.(js|json|html)$/.test(url.pathname)) {
-        if (url.pathname === '/track/event') events.push(request.postDataJSON());
+        if (['/track/event', '/events'].includes(url.pathname)) events.push(request.postDataJSON());
         return route.fulfill({ json: { items: [] } });
       }
       return route.continue();
@@ -299,7 +304,10 @@ for (const [width, height] of [[360, 640], [1280, 800]]) {
       assert.ok((await page.locator('#starter-translation').innerText()).length);
       if (!mobile && n <= 2) {
         await page.locator('#starter-record').click();
-        if (n === 1) assert.match(await page.locator('#starter-note').innerText(), /麦克风/);
+        if (n === 1) {
+          assert.match(await page.locator('#starter-note').innerText(), /麦克风/);
+          assert.equal(await page.evaluate(() => window.fixtureSpeechDuringRecognition), false);
+        }
         else assert.equal(await self.isEnabled(), true);
       }
       await self.click();
@@ -346,10 +354,16 @@ for (const [width, height] of [[360, 640], [1280, 800]]) {
     await page.locator('#login-password').fill('fixture-password');
     const loadingProfile = page.waitForRequest(request => new URL(request.url()).pathname === '/users/me' &&
       new URL(request.frame().url()).pathname === '/today.html');
+    const returningStarterEvent = page.waitForRequest(request => new URL(request.url()).pathname === '/events' &&
+      request.postDataJSON()?.event_name === 'starter_practice_view');
     await page.locator('#login-submit').click();
     try {
       await page.waitForURL('**/today.html?from=starter_continue&starter=1');
       await loadingProfile;
+      const view = (await returningStarterEvent).postDataJSON();
+      assert.equal(view.properties.sentence_number, 4);
+      assert.equal(view.properties.mode, 'account_pending');
+      assert.equal(view.properties.tier, null);
       await page.waitForFunction(() => document.querySelector('#starter-count')?.textContent.includes('加练'));
       assert.equal(await page.locator('#starter-count').innerText(), '加练 · 第 1 / 2 句');
       assert.match(await page.locator('#starter-line').innerText(), /I will send the notes today/);
