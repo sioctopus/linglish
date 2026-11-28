@@ -1,3 +1,4 @@
+const { createJsonWriter } = require('../middleware/error-handler');
 /**
  * YouTube Proxy Routes
  * Proxies YouTube content for users in mainland China via Invidious
@@ -8,22 +9,11 @@ const https = require('https');
 const { URL } = require('url');
 const geoIPService = require('../services/geo-ip');
 
-/**
- * Send JSON response
- */
-function sendJson(res, status, payload) {
-  if (res.headersSent || res.writableEnded) {
-    console.warn('[YouTube Proxy] Attempted to send response after stream closed');
-    return false;
-  }
-  res.writeHead(status, {
-    'Content-Type': 'application/json',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    'Access-Control-Allow-Methods': 'GET, OPTIONS',
-  });
-  res.end(JSON.stringify(payload));
-  return true;
-}
+const sendJson = createJsonWriter({
+  'Content-Type': 'application/json',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  'Access-Control-Allow-Methods': 'GET, OPTIONS',
+});
 
 /**
  * Send error response

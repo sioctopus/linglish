@@ -11,3 +11,9 @@ Migrated all nine routes that buffered requests themselves to the existing reque
 Integration fixtures now load the real parser. The full backend suite passed 1,502 tests with 36 skipped. No database or dependency changes were necessary.
 
 Next candidate: JSON response transport, including preserving current route headers and error envelopes.
+
+## Batch 2. HTTP JSON response transport
+
+Migrated the five local JSON responders, main server, rate limiter and admin definition writer to one implementation. Header policy and payload envelopes remain explicit at the HTTP boundary. The two legacy route-matching conventions and media compression behavior were verified independently. Both test VM loaders now resolve the real writer.
+
+The backend suite passed 1,505 tests with 36 skipped. All 45 browser checks passed. Next candidate: separate shared learning rules from frontend reader controllers and persisted browser state.

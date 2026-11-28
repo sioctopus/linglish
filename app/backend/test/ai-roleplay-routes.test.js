@@ -417,6 +417,7 @@ function loadServerWithFakes({ roleplayHandles = true } = {}) {
       if (request === './config/ai-config') return { features: {} };
       if (request === './ws/group-chat') return { setupGroupChatWebSocket() {} };
       if (request === './utils/cors') return { getCorsHeaders: () => ({}) };
+      if (request === './middleware/error-handler') return require('../middleware/error-handler');
       if (request === './middleware/compression') return (_req, _res, next) => next?.();
       if (request === './middleware/cache-headers') return (_req, _res, next) => next?.();
       if (request === './middleware/rate-limiter') {

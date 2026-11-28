@@ -9,6 +9,8 @@
 // Synchronous, DB-free, and returns null on any failure — so it's safe to call
 // inside a keyGenerator without awaiting or throwing.
 const { decodeToken } = require('../services/auth');
+const { createJsonWriter } = require('./error-handler');
+const writeJson = createJsonWriter();
 
 // Store for tracking requests: Map<key, Array<timestamp>>
 const requestStore = new Map();
@@ -124,12 +126,11 @@ function createRateLimiter(options = {}) {
       res.setHeader('Retry-After', retryAfter);
 
       // Send error response
-      res.writeHead(statusCode, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({
+      writeJson(res, statusCode, {
         error: 'Rate limit exceeded',
         message: message,
         retryAfter: retryAfter
-      }));
+      });
 
       console.warn(`Rate limit exceeded for ${key}: ${requests.length} requests in ${windowMs}ms`);
       return false;

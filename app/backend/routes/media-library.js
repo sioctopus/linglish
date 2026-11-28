@@ -1,3 +1,4 @@
+const { createJsonWriter } = require('../middleware/error-handler');
 const { parseBody, parseRawBody } = require('../utils/parsers');
 const mediaLibrary = require('../services/media-library');
 const { authenticate } = require('../middleware/auth');
@@ -8,13 +9,7 @@ const ROUTES = new Set([
   '/media/cues', '/media/resolve-cues', '/media/transcribe', '/media/covers/resolve',
 ]);
 
-function sendJson(res, status, payload) {
-  if (res.headersSent || res.writableEnded) return false;
-  res.statusCode = status;
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.end(JSON.stringify(payload));
-  return true;
-}
+const sendJson = createJsonWriter({ 'Content-Type': 'application/json; charset=utf-8' }, { deferHeaders: true });
 
 async function handle(res, work) {
   try {

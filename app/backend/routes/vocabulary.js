@@ -1,3 +1,4 @@
+const { createJsonWriter } = require('../middleware/error-handler');
 const { parseBody } = require('../utils/parsers');
 /**
  * Vocabulary Routes Module
@@ -260,29 +261,14 @@ function applyReviewOutcome(item, outcome) {
   };
 }
 
-// Helper: Send JSON response
-function sendJson(res, status, payload) {
-  if (res.headersSent || res.writableEnded) {
-    console.warn('[Vocabulary] Attempted to send response after stream closed');
-    return false;
-  }
-  const JSON_HEADERS = {
-    'Content-Type': 'application/json',
-    'Cache-Control': 'private, no-store',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,OPTIONS',
-  };
-  res.writeHead(status, JSON_HEADERS);
-  res.end(JSON.stringify(payload));
-  return true;
-}
+const sendJson = createJsonWriter({
+  'Content-Type': 'application/json',
+  'Cache-Control': 'private, no-store',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,OPTIONS',
+});
 
-// Helper: Send error response
 function sendError(res, status, message) {
-  if (res.headersSent || res.writableEnded) {
-    console.warn('[Vocabulary] Attempted to send error after stream closed');
-    return false;
-  }
   return sendJson(res, status, { code: status, message });
 }
 

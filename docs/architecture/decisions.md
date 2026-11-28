@@ -11,3 +11,13 @@ We considered requiring strict JSON with one universal byte limit and using a co
 All known production routes that collected request chunks now use the shared parser. Four legacy admin operations and two dictionary operations retain native JSON decoding errors on top of the shared raw reader. Video routes preserve their existing null and malformed-body fallback and remove request-content previews. `http-request-body.test.js` exercises chunk boundaries, size and decoding policy, and checks for direct buffering patterns in routes.
 
 Deleting the shared parser would reintroduce byte handling and decoding into each route. The thin route adapters that remain capture documented route contracts, such as the roleplay error code and required-object checks.
+
+## 002. One JSON writer preserves route response policies
+
+**Status:** Implemented.
+
+The JSON response helpers repeated stream guards, header dispatch and serialization. Existing clients consume several envelopes. Routes also ship different cache and CORS values. Media-library responses permit middleware to inspect or change the response headers immediately before sending.
+
+We considered normalizing all envelopes and headers together or consolidating the transport alone. The latter keeps client contracts stable while exposing the policy differences. `middleware/error-handler.js` now owns one writer. Existing `sendJson` and `sendError` continue to mark the route handled even when the stream is closed. Route writers that previously returned false on closure still do so. The media writer keeps deferred headers, and specialized headers and envelopes stay with their routes.
+
+The writer is for API JSON. Served documents such as the pretty-printed plugin manifest keep their text/HEAD and Content-Length contract. Tests cover stream closure, status/body/header values, late header mutation on a real response and direct API serialization patterns.

@@ -3,7 +3,7 @@
 | Area | Evidence | Next verification or migration | Status |
 | --- | --- | --- | --- |
 | Buffered request parsing and body logs | Nine route files independently read request chunks. Video parsing logged submitted bodies. | Migrate all buffered readers, check each policy and add a regression gate. | Done |
-| Response transport and error contracts | Five routes duplicate JSON writes. Middleware, server and routes also differ in cache and CORS headers, error envelopes and handled return values. | Snapshot status, body, headers and route result. Standardize writing while preserving consumers' envelopes and cache policy. | Next |
+| Response transport and error contracts | Five routes duplicate JSON writes. Middleware, server and routes also differ in cache and CORS headers, error envelopes and handled return values. | Use one response writer with existing envelope, header and matching policies. | Done |
 | Shared learning logic | Backend imports three files directly from `frontend/js/video-reader`. Some browser globals depend on script order. | Enumerate HTTP asset URLs and JS callers. Move shared rule ownership only with browser, backend and cache verification. | Ready |
 | Web auth/session | `js/auth-manager.js` coexists with token readers, guest flags and two auth forms. Web, extension and native session persistence have different requirements. | Inventory read/write keys, refresh, logout, deep links and bridge callers. Migrate equivalent browser reads first. | Ready |
 | API contracts | OpenAPI covers early core endpoints. Native, web and extension have distinct API adapters and error handling. | Map live consumers and fixtures per endpoint. Add focused shared contract fixtures instead of silently normalizing envelopes. | Ready |

@@ -1,3 +1,4 @@
+const { createJsonWriter } = require('../middleware/error-handler');
 const { parseBody } = require('../utils/parsers');
 const path = require('path');
 const fs = require('fs');
@@ -58,14 +59,14 @@ const FORCE_LOCAL_VIDEO = process.env.FORCE_LOCAL_VIDEO === 'true';
 const FORCE_LOCAL_VIDEO_REQUIRE_FILE = process.env.FORCE_LOCAL_VIDEO_REQUIRE_FILE === 'true';
 const LOCAL_VIDEO_INDEX_REFRESH_SEC = Number(process.env.LOCAL_VIDEO_INDEX_REFRESH_SEC || 60);
 
-const JSON_HEADERS = {
+const sendJson = createJsonWriter({
   'Content-Type': 'application/json',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
   'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,OPTIONS',
   'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
   'Pragma': 'no-cache',
   'Expires': '0'
-};
+});
 
 const WAVEFORM_CACHE_TTL_MS = 1000 * 60 * 20;
 const waveformCache = new Map();
@@ -175,25 +176,7 @@ function buildWaveformSamples(buffer, startSec, endSec, points) {
   return samples;
 }
 
-// ============================================================================
-// Helper Functions
-// ============================================================================
-
-function sendJson(res, status, payload) {
-  if (res.headersSent || res.writableEnded) {
-    console.warn('[Videos] Attempted to send response after stream closed');
-    return false;
-  }
-  res.writeHead(status, JSON_HEADERS);
-  res.end(JSON.stringify(payload));
-  return true;
-}
-
 function sendError(res, status, message) {
-  if (res.headersSent || res.writableEnded) {
-    console.warn('[Videos] Attempted to send error after stream closed');
-    return false;
-  }
   return sendJson(res, status, { code: status, message });
 }
 

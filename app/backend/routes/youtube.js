@@ -1,3 +1,4 @@
+const { createJsonWriter } = require('../middleware/error-handler');
 const { parseBody } = require('../utils/parsers');
 const youtubeService = require('../services/youtube');
 const videoTranscription = require('../services/video-transcription');
@@ -6,33 +7,16 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-const JSON_HEADERS = {
+const sendJson = createJsonWriter({
   'Content-Type': 'application/json',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
   'Access-Control-Allow-Methods': 'GET,POST,PUT,OPTIONS',
-};
-
-/**
- * Send JSON response
- */
-function sendJson(res, status, payload) {
-  if (res.headersSent || res.writableEnded) {
-    console.warn('[YouTube Routes] Attempted to send response after stream closed');
-    return false;
-  }
-  res.writeHead(status, JSON_HEADERS);
-  res.end(JSON.stringify(payload));
-  return true;
-}
+});
 
 /**
  * Send error response
  */
 function sendError(res, status, message) {
-  if (res.headersSent || res.writableEnded) {
-    console.warn('[YouTube Routes] Attempted to send error after stream closed');
-    return false;
-  }
   return sendJson(res, status, { success: false, error: message });
 }
 

@@ -26,28 +26,41 @@ function mapErrorToStatus(err, defaultStatus = 500) {
   return defaultStatus;
 }
 
-function sendJson(res, status, payload) {
-  if (res.headersSent || res.writableEnded) {
-    console.warn('Attempted to send response after stream closed');
+/**
+ * Bind legacy response headers without duplicating serialization or stream guards.
+ * A writer returns true only when it writes. Defer headers when the response
+ * middleware needs to inspect or change them at end(), such as for compression.
+ */
+function createJsonWriter(headers = { 'Content-Type': 'application/json' }, { deferHeaders = false } = {}) {
+  return function writeJson(res, status, payload) {
+    if (res.headersSent || res.writableEnded) return false;
+    if (deferHeaders) {
+      res.statusCode = status;
+      for (const [name, value] of Object.entries(headers)) res.setHeader(name, value);
+    } else {
+      res.writeHead(status, headers);
+    }
+    res.end(JSON.stringify(payload));
     return true;
-  }
-  const JSON_HEADERS = {
-    'Content-Type': 'application/json',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Linglish-Device',
-    'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,OPTIONS',
   };
-  res.writeHead(status, JSON_HEADERS);
-  res.end(JSON.stringify(payload));
+}
+
+const writeRouteJson = createJsonWriter({
+  'Content-Type': 'application/json',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Linglish-Device',
+  'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,OPTIONS',
+});
+
+function sendJson(res, status, payload) {
+  if (!writeRouteJson(res, status, payload)) {
+    console.warn('Attempted to send response after stream closed');
+  }
+  // Existing route handlers also use this value to indicate a route match.
   return true;
 }
 
 function sendError(res, status, message) {
-  if (res.headersSent || res.writableEnded) {
-    console.warn('Attempted to send error after stream closed');
-    return true;
-  }
-  sendJson(res, status, { code: status, message });
-  return true;
+  return sendJson(res, status, { code: status, message });
 }
 
 /**
@@ -61,6 +74,7 @@ function handleError(res, err, defaultStatus = 500) {
 }
 
 module.exports = {
+  createJsonWriter,
   mapErrorToStatus,
   sendJson,
   sendError,

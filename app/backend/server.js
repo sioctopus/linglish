@@ -116,11 +116,12 @@ const SECURITY_HEADERS = {
   'Permissions-Policy': 'geolocation=(), camera=(), microphone=(self)',
 };
 
-const JSON_HEADERS = {
+const { createJsonWriter } = require('./middleware/error-handler');
+const writeJson = createJsonWriter({
   'Content-Type': 'application/json',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Linglish-Device',
   'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
-};
+});
 
 const VIDEO_TRANSCRIPTION_ENABLED = aiConfig.features?.videoTranscription !== false;
 
@@ -228,8 +229,8 @@ async function handleRequest(req, res) {
 
   // Health check - skip rate limiting for health checks
   if (pathname === '/health' && req.method === 'GET') {
-    res.writeHead(200, JSON_HEADERS);
-    return res.end(JSON.stringify({ status: 'ok', timestamp: new Date().toISOString() }));
+    writeJson(res, 200, { status: 'ok', timestamp: new Date().toISOString() });
+    return res;
   }
 
   // Apply rate limiting based on endpoint type. Static media is intentionally
@@ -345,16 +346,15 @@ async function handleRequest(req, res) {
   } catch (err) {
     console.error('Unhandled route error:', err);
     if (!res.headersSent) {
-      res.writeHead(500, JSON_HEADERS);
-      return res.end(JSON.stringify({ code: 500, message: 'Internal Server Error' }));
+      writeJson(res, 500, { code: 500, message: 'Internal Server Error' });
+      return res;
     }
     return;
   }
 
   // No route matched - 404
   if (!res.headersSent) {
-    res.writeHead(404, JSON_HEADERS);
-    res.end(JSON.stringify({ code: 404, message: 'Not Found' }));
+    writeJson(res, 404, { code: 404, message: 'Not Found' });
   }
 }
 
@@ -368,8 +368,7 @@ async function start() {
     handleRequest(req, res).catch((err) => {
       console.error('Unhandled error', err);
       if (!res.headersSent) {
-        res.writeHead(500, JSON_HEADERS);
-        res.end(JSON.stringify({ code: 500, message: 'Internal Server Error' }));
+        writeJson(res, 500, { code: 500, message: 'Internal Server Error' });
       }
     });
   };
