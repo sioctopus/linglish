@@ -31,6 +31,14 @@
     }
   }
 
+  function clearGuestFlags() {
+    for (const storage of ['localStorage', 'sessionStorage']) {
+      for (const key of ['is_guest', 'isGuest', 'guest_id']) {
+        try { window[storage].removeItem(key); } catch (_) { }
+      }
+    }
+  }
+
   /**
    * 显示游客限制提示
    * @param {string} feature - 功能名称
@@ -92,8 +100,7 @@
     const isMobilePage = path.includes('mobile-') ||
                          (path.includes('video-reader.html') && !path.includes('desktop'));
 
-    // 添加 mode=register 参数，让页面默认显示注册标签页
-    const registerLink = isMobilePage ? './mobile-auth.html?mode=register' : './index-desktop.html?mode=register';
+    const registerLink = isMobilePage ? './mobile-auth.html?mode=register' : './index-desktop.html?auth=register';
 
     const banner = document.createElement('div');
     banner.id = 'guest-banner';
@@ -108,44 +115,15 @@
 
     const bannerElement = banner.firstElementChild;
     document.body.insertBefore(bannerElement, document.body.firstChild);
-    console.log('[Guest] Banner created for guest:', guestId);
-
-    // 添加注册按钮点击事件
     const registerBtn = document.getElementById('guest-register-btn');
-    console.log('[Guest] Register button element:', registerBtn ? 'found' : 'NOT FOUND');
     if (registerBtn) {
       registerBtn.addEventListener('click', function(e) {
         e.preventDefault();
-        console.log('[Guest] Register button clicked, starting logout process...');
-
-        // 清除所有游客登录信息（同步操作）
         try {
-          // localStorage - 清除所有相关项
-          localStorage.removeItem('linglish_token');
-          localStorage.removeItem('authToken');
-          localStorage.removeItem('is_guest');
-          localStorage.removeItem('isGuest');  // 驼峰式
-          localStorage.removeItem('guest_id');
-
-          // sessionStorage - 清除所有相关项
-          sessionStorage.removeItem('linglish_token');
-          sessionStorage.removeItem('authToken');
-          sessionStorage.removeItem('is_guest');
-          sessionStorage.removeItem('isGuest');  // 驼峰式
-          sessionStorage.removeItem('guest_id');
-
-          console.log('[Guest] Cleared all guest session data');
-        } catch (err) {
-          console.error('[Guest] Failed to clear session:', err);
-        }
-
-        // 使用 setTimeout 确保清除操作完成
-        setTimeout(() => {
-          // 使用 replace 避免保留历史记录，并添加时间戳和强制注册标记避免缓存
-          const url = registerLink + (registerLink.includes('?') ? '&' : '?') + 'from_guest=1&_t=' + Date.now();
-          console.log('[Guest] Redirecting to:', url);
-          window.location.replace(url);
-        }, 100);
+          window.AuthManager?.clearToken({ skipRevoke: true, skipMediaSession: true });
+        } catch (_) { }
+        clearGuestFlags();
+        window.location.replace(registerLink + '&from_guest=1&_t=' + Date.now());
       });
     }
   }
@@ -154,6 +132,7 @@
   window.GuestCheck = {
     isGuest,
     getGuestId,
+    clearGuestFlags,
     showGuestRestriction,
     checkGuestRestriction,
     restrictForGuest,

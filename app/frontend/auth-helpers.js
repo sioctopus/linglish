@@ -25,21 +25,6 @@
     const l = String(getLang()).toLowerCase();
     return l.startsWith('en') ? 'Login expired, please log in again' : '登录已过期，请重新登录';
   }
-  function clearTokens() {
-    try {
-      if (window.AuthManager && typeof window.AuthManager.clearToken === 'function') {
-        // A rejected request only forgets this page's copy. It must not revoke
-        // the server session, or a phone, browser, and installed client that
-        // are still signed in get logged out together.
-        window.AuthManager.clearToken({ skipRevoke: true, skipMediaSession: true });
-      } else {
-        localStorage.removeItem('linglish_token');
-        sessionStorage.removeItem('linglish_token');
-        localStorage.removeItem('authToken');
-        sessionStorage.removeItem('authToken');
-      }
-    } catch (_) { }
-  }
   function redirectPath() {
     try {
       if (window.AUTH_REDIRECT && typeof window.AUTH_REDIRECT === 'string') return window.AUTH_REDIRECT;
@@ -85,7 +70,9 @@
   function logoutExpired(res) {
     const msg = (res.status === 401) ? tExpired() : tBanned();
     try { alert(msg); } catch (_) { }
-    clearTokens();
+    try {
+      window.AuthManager?.clearToken({ skipRevoke: true, skipMediaSession: true });
+    } catch (_) { }
     try { setTimeout(() => { window.location.href = redirectPath(); }, 200); } catch (_) { }
   }
 
@@ -141,10 +128,6 @@
     return null;
   }
 
-  async function handleAuth(res) {
-    await recoverSession(res, '', null);
-  }
-
   if (window.__auth_helper_installed__) return;
   window.__auth_helper_installed__ = true;
 
@@ -164,6 +147,4 @@
     });
   };
 
-  // Expose minimal API if needed elsewhere
-  window.AuthUtil = { clearTokens, handleAuth, redirectPath };
 })();

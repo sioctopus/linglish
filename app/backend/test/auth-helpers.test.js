@@ -9,14 +9,18 @@ const source = fs.readFileSync(path.resolve(__dirname, '../../frontend/auth-help
 function harness(status = 401, message = 'INVALID_CREDENTIALS') {
   const alerts = [];
   const timers = [];
+  const clears = [];
   const values = new Map([['authToken', 'existing-session'], ['linglish_token', 'existing-session']]);
-  const storage = { removeItem: key => values.delete(key) };
   const sandbox = {
     URL,
     navigator: { language: 'en' },
     location: { href: 'https://example.com/mobile-auth.html', pathname: '/mobile-auth.html' },
-    localStorage: storage,
-    sessionStorage: storage,
+    AuthManager: {
+      clearToken(options) {
+        clears.push({ ...options });
+        values.clear();
+      },
+    },
     innerWidth: 390,
     alert: message => alerts.push(message),
     setTimeout: callback => timers.push(callback),
@@ -24,7 +28,7 @@ function harness(status = 401, message = 'INVALID_CREDENTIALS') {
   };
   sandbox.window = sandbox;
   vm.runInNewContext(source, sandbox);
-  return { sandbox, alerts, timers, values };
+  return { sandbox, alerts, timers, values, clears };
 }
 
 test('failed credential entry returns its error without a session-expired alert or redirect', async t => {
@@ -56,6 +60,7 @@ test('session establishment failures do not consume the later protected-page exp
   await h.sandbox.fetch('/users/me');
   assert.deepEqual(h.alerts, ['Login expired, please log in again']);
   assert.equal(h.values.has('authToken'), false);
+  assert.deepEqual(h.clears, [{ skipRevoke: true, skipMediaSession: true }]);
 });
 
 test('an expired protected request still clears credentials and redirects only once', async () => {

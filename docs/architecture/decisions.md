@@ -111,3 +111,13 @@ One refresh promise deduplicated concurrent requests but survived sign-out or re
 Each explicit session change advances a page-local revision and detaches pending refresh. Access changes share one installer so refresh can finish within its existing revision. Refresh results also compare the credential storage observed at request time. The managed request retry checks the sent Bearer subject and session ID before renewal and before replay. Implicit capture checks its page revision and completes before exposing the auth response to legacy access-only callers. Startup refresh still runs synchronously.
 
 This provides same-page ordering for capture and pending media installs. Cross-tab changes are checked by the managed renewals and retries. It does not coordinate every browser write across tabs. The separate page-level response wrapper and some UI handlers still own their recovery policy. Tests exercise delayed responses, storage replacement, media cleanup and legacy metadata capture.
+
+## 012. Guest transition and page expiry clear credentials through their owner
+
+**Status:** Implemented for the guest banner, mobile registration marker and common expiry helper.
+
+Guest registration removed only Web Storage aliases. A previous cookie-backed session could then send the visitor away from the registration screen. Both the banner and the legacy marker now clear the full browser session through `AuthManager` and share cleanup of the guest presentation flags. The banner uses synchronous local clearance before navigation. The mobile destination also clears the previous media session. The registration transition does not revoke the server session.
+
+The common expiry helper continues to clear locally after its existing status and renewal checks. It uses the credential owner with server and media revocation disabled and no longer exposes an unused alternate global API. The independently implemented retry in that helper remains a separate consolidation task.
+
+The desktop banner uses the desktop home's existing `auth=register` query parameter. The browser case verifies mobile and desktop banners and the direct mobile legacy marker with both access and renewal cookies. It checks the correct registration UI, expected guest flag cleanup and absence of a logout request. The asset gate verifies the guest and expiry script revisions and dependency order.

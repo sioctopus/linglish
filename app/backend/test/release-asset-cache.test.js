@@ -22,6 +22,8 @@ const correctedAssets = new Set([
   '/js/page-tracker.js',
   '/shared/dictionary-lookup.js',
   '/js/practice/voice-chat-coach.js',
+  '/guest-check.js',
+  '/auth-helpers.js',
   '/i18n.js',
 ]);
 
@@ -116,4 +118,22 @@ test('shared dictionary loads after AuthManager and uses the worker asset revisi
   const worker = fs.readFileSync(path.join(frontend, 'sw.js'), 'utf8');
   assert.ok(worker.includes('./shared/dictionary-lookup.js?v=' + revision));
   assert.ok(!worker.includes('/shared/dictionary-util.js'));
+});
+
+test('guest and expiry handlers load their credential owner first', () => {
+  const handlers = ['/guest-check.js', '/auth-helpers.js'];
+  for (const handler of handlers) {
+    const revisions = new Set();
+    for (const file of htmlFiles(frontend)) {
+      const scripts = pageScripts(file);
+      const index = scripts.findIndex(entry => entry.path === handler);
+      if (index < 0) continue;
+      const manager = scripts.findIndex(entry => entry.path === '/js/auth-manager.js');
+      assert.ok(manager >= 0 && manager < index, file);
+      revisions.add(scripts[index].version);
+    }
+    assert.equal(revisions.size, 1, handler);
+    const source = fs.readFileSync(path.join(frontend, handler.slice(1)), 'utf8');
+    assert.doesNotMatch(source, /['"](?:authToken|linglish_token|linglish_refresh_token)['"]/, handler);
+  }
 });

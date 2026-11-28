@@ -328,8 +328,8 @@
   <script src="./js/visitor-context.js?v=1"></script>
   <script src="./js/auth-page.js?v=2026112701"></script>
   <script src="./js/oauth-bootstrap.js?v=2026103001"></script>
-  <script src="./auth-helpers.js?v=2026103001"></script>
-  <script src="./guest-check.js"></script>
+  <script src="./auth-helpers.js?v=2026112708"></script>
+  <script src="./guest-check.js?v=2026112708"></script>
   <script src="./js/first-lesson-entry.js?v=2026112701"></script>
   <style>
     /* Extension warning banner */
@@ -1112,10 +1112,11 @@
       const urlParams = new URLSearchParams(window.location.search);
       if (urlParams.get('from_guest') === '1') {
         try {
-          // 强制清除所有可能的游客标记
-          safeStorage.clearAuth();
-
-          console.log('[Auth] Force cleared guest session from URL parameter');
+          window.AuthManager?.clearToken({ skipRevoke: true });
+          window.GuestCheck?.clearGuestFlags();
+          for (const storage of ['localStorage', 'sessionStorage']) {
+            try { window[storage].removeItem('userEmail'); } catch (_) { }
+          }
 
           // Remove from_guest parameter from URL
           const url = new URL(window.location.href);

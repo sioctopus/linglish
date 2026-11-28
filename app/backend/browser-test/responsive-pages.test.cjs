@@ -498,6 +498,67 @@ test('page visits preserve one visitor ID from anonymous to session-only and gue
   }
 });
 
+test('guest registration drops cookie and refresh credentials and stays on the register form', { timeout: 30000 }, async (t) => {
+  const token = 'eyJhbGciOiJub25lIn0.' + Buffer.from(JSON.stringify({ sub: 7, exp: 4102444800 })).toString('base64url') + '.fixture';
+  for (const entry of ['mobile-banner', 'mobile-link', 'desktop-banner']) {
+    const desktop = entry === 'desktop-banner';
+    const context = await browser.newContext(desktop
+      ? { viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' }
+      : { ...devices['iPhone 14'], serviceWorkers: 'block' });
+    t.after(() => context.close());
+    await context.addCookies([
+      { name: 'authToken', value: token, url: origin },
+      { name: 'linglish_refresh_token', value: 'fixture-guest-refresh', url: origin },
+    ]);
+    await context.addInitScript(() => {
+      if (sessionStorage.getItem('fixture_guest_seeded')) return;
+      sessionStorage.setItem('fixture_guest_seeded', '1');
+      localStorage.setItem('is_guest', 'true');
+      localStorage.setItem('guest_id', 'fixture-guest');
+      localStorage.setItem('linglish_onboarding_done', '1');
+      sessionStorage.setItem('isGuest', 'true');
+    });
+    const logoutRequests = [];
+    await context.route('**/*', route => {
+      const req = route.request();
+      const url = new URL(req.url());
+      if (url.origin !== origin) return route.abort();
+      if (url.pathname === '/auth/logout') logoutRequests.push(req.method());
+      if (url.pathname === '/video-resources/1') return route.fulfill({ json: { video } });
+      if (['fetch', 'xhr'].includes(req.resourceType()) && !/\.(js|css|html|json)$/.test(url.pathname)) {
+        return route.fulfill({ json: { items: [] } });
+      }
+      return route.continue();
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(5000);
+    if (entry === 'mobile-link') {
+      await page.goto(origin + '/mobile-auth.html?mode=register&from_guest=1');
+    } else {
+      await page.goto(origin + (desktop ? '/practice-session-desktop.html?videoId=1&mode=shadowing' : '/mobile-stats.html'));
+      if (!desktop) await page.evaluate(() => GuestCheck.showGuestBanner());
+      await Promise.all([
+        page.waitForURL(desktop ? '**/index-desktop.html**' : '**/mobile-auth.html?mode=register**'),
+        page.locator('#guest-register-btn').click(),
+      ]);
+    }
+    assert.deepEqual((await context.cookies(origin)).filter(cookie => /^(authToken|linglish_token|linglish_refresh_token)$/.test(cookie.name)), []);
+    assert.deepEqual(await page.evaluate(() => [
+      window.AuthManager.getToken(), localStorage.getItem('is_guest'),
+      localStorage.getItem('guest_id'), sessionStorage.getItem('isGuest'),
+    ]), [null, null, null, null]);
+    if (desktop) {
+      const title = page.locator('#loginModal.active #modalTitle');
+      await title.waitFor();
+      assert.equal(await title.innerText(), '注册');
+    } else {
+      await page.locator('#register-account').waitFor();
+    }
+    assert.equal(new URL(page.url()).searchParams.get('from_guest'), null);
+    assert.deepEqual(logoutRequests, []);
+  }
+});
+
 test('mobile vocabulary looks up and translates entries using its configured API base', { timeout: 30000 }, async (t) => {
   const context = await browser.newContext({ ...devices['iPhone 14'], serviceWorkers: 'block' });
   t.after(() => context.close());
