@@ -1,3 +1,4 @@
+const { parseBody } = require('../utils/parsers');
 const dataStore = require('../data-store');
 const { authenticate, authenticateBearer } = require('../middleware/auth');
 const { sendJson, sendError, mapErrorToStatus } = require('../middleware/error-handler');
@@ -29,16 +30,14 @@ async function requireMember(req, admin = false) {
 }
 
 async function readBody(req, allowedFields) {
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of req) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    size += buffer.length;
-    if (size > 16 * 1024) fail('CREATOR_BODY_TOO_LARGE', 413);
-    chunks.push(buffer);
-  }
   let body;
-  try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch (_) { fail('INVALID_JSON'); }
+  try {
+    body = await parseBody(req, { maxBytes: 16 * 1024, requireBody: true });
+  } catch (error) {
+    if (error.message === 'BODY_TOO_LARGE') fail('CREATOR_BODY_TOO_LARGE', 413);
+    if (error.message === 'INVALID_JSON') fail('INVALID_JSON');
+    throw error;
+  }
   if (!body || typeof body !== 'object' || Array.isArray(body)) fail('INVALID_CREATOR_BODY');
   if (Object.keys(body).some(key => !allowedFields.has(key))) fail('INVALID_CREATOR_FIELDS');
   return body;

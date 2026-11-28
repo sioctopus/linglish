@@ -1,3 +1,4 @@
+const { parseBody, parseRawBody } = require('../utils/parsers');
 const mediaLibrary = require('../services/media-library');
 const { authenticate } = require('../middleware/auth');
 const { hasActivePaidEntitlement } = require('../services/entitlements');
@@ -13,31 +14,6 @@ function sendJson(res, status, payload) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.end(JSON.stringify(payload));
   return true;
-}
-
-async function readRawBody(req, maxBytes = 40 * 1024 * 1024) {
-  if (Number(req.headers['content-length']) > maxBytes) throw new Error('BODY_TOO_LARGE');
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of req) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    size += buffer.length;
-    if (size > maxBytes) throw new Error('BODY_TOO_LARGE');
-    chunks.push(buffer);
-  }
-  return Buffer.concat(chunks);
-}
-
-async function parseBody(req) {
-  const buffer = await readRawBody(req, 32 * 1024);
-  if (!buffer.length) return {};
-  try {
-    const body = JSON.parse(buffer.toString('utf8'));
-    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error();
-    return body;
-  } catch (_) {
-    throw new Error('INVALID_JSON');
-  }
 }
 
 async function handle(res, work) {
@@ -80,7 +56,7 @@ async function registerMediaLibraryRoutes(pathname, req, res) {
       if (pathname === '/media/transcribe' && !canTranscribe) throw new Error('生成播客字幕需要会员');
     }
     if (isBinary) {
-      const buf = await readRawBody(req);
+      const buf = await parseRawBody(req, { maxBytes: 40 * 1024 * 1024, checkContentLength: true });
       const language = String(req.headers['x-audio-language'] || 'en');
       const ext = String(req.headers['x-audio-ext'] || '.mp3');
       const cues = await mediaLibrary.transcribePodcastBuffer(buf, {
@@ -88,7 +64,8 @@ async function registerMediaLibraryRoutes(pathname, req, res) {
       });
       return { cues };
     }
-    const body = await parseBody(req);
+    const body = await parseBody(req, { maxBytes: 32 * 1024, checkContentLength: true });
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('INVALID_JSON');
     if (pathname === '/media/channels/preview') {
       return { channel: await mediaLibrary.loadYouTubeChannel(body.url || body.input) };
     }

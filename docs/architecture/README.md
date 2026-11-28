@@ -1,0 +1,55 @@
+# Linglish architecture
+
+The public main branch contains the web app, Node backend, browser extension and database migrations. The native Expo client is maintained on `codex/native-app-implementation`. Its last inspected source revision was `a824789`. Both clients use the public HTTP API.
+
+```mermaid
+flowchart LR
+    Web["Web pages and reader"] --> HTTP["Node HTTP routes"]
+    Native["Expo screens and local repositories"] --> HTTP
+    Extension["Chrome extension and site bridge"] --> HTTP
+    Extension --> Web
+    HTTP --> Domain["Services and domain policies"]
+    HTTP --> Store["Data-store facade"]
+    Domain --> Store
+    Store --> PG["PostgreSQL"]
+    Domain --> Providers["External AI, mail and media providers"]
+    Domain --> Cache["Redis / local caches"]
+    WS["Group chat WebSocket"] --> Store
+    Jobs["Scheduled jobs"] --> Domain
+    HTTP -. "current dependency" .-> Reader["Frontend reader rule modules"]
+```
+
+## Module boundaries
+
+| Surface | Entry and module ownership | Integration contracts |
+| --- | --- | --- |
+| Web | `app/frontend` HTML documents choose a device layout and load page scripts. `js/video-reader`, `js/practice-session`, `js/game` and `js/workbench` own the workflows. Shared theme tokens are in `styles/tokens.css`, alongside mobile CSS modules and older page styles. | Directly served JS and CSS, browser globals and ES modules. Script order, asset URLs, cache versions and mobile/desktop routes are observable behavior. |
+| HTTP | `app/backend/server.js` applies middleware and dispatches ordered `register*Routes` handlers. Routes translate between HTTP and domain/service calls. | Raw Node request/response, explicit handled booleans, CORS, streaming and client-specific payloads. `docs/api/openapi.yaml` covers early routes. |
+| Backend services | `app/backend/services` owns workflows and policy, including media access and publication, learning plans, vocabulary, entitlement and provider integration. `ai-services` contains roleplay, retrieval and related AI logic. | Services call the data-store facade and provider adapters. Several routes still query the facade directly. |
+| Persistence | `app/backend/data-store.js` provides the public data-store import. `data-store/index.js` composes query groups. `data-store/core.js` configures the connection pool and startup. | Query modules and `docs/db/migrations` own persisted fields and migrations. Startup has auxiliary table initialization. |
+| Background work | `app/backend/cron` schedules gamification. `app/backend/ws/group-chat.js` handles live chat. Media processing delegates to FFmpeg and transcription providers. | Job scheduling, WebSocket authentication and HTTP media lifetimes each have their own entry point. |
+| Chrome extension | `app/extension/manifest.json` starts a service worker, popup and two content scripts. `config.js` provides deployment configuration. | Browser messages, persisted extension settings, bridge messages to the web app and video import HTTP calls. |
+| Native app | `app/mobile/src/app` Expo Router entries lead to screens and UI components. `providers` exposes `services/runtime.ts`. Domain logic belongs in `src/core`, media lifecycles in `src/media`, persistence and HTTP adapters in `src/services`. | Device-scoped session, browser-independent API client, local progress schema, Android/iOS playback and update interfaces. |
+
+## State ownership
+
+| State | Current owner | Boundary to preserve |
+| --- | --- | --- |
+| Account, revocation and roles | PostgreSQL through backend auth service and middleware. | Web uses `js/auth-manager.js` plus existing storage/cookie readers. Expo uses `services/session.ts` and SecureStore. Extension storage and bridge have independent lifetimes. |
+| Media and vocabulary | Database and uploaded files on the backend. Video access/publication policies and entitlement services enforce visibility and limits. | Web and native can keep cached metadata and local UI state. Access decisions stay on the backend. |
+| Web lesson, captions and controls | Reader/practice page controllers hold active cue, playback and recording state. `first-lesson-progress.js` defines subject-scoped browser storage for the guided flow. | Resume must match the learner and video. First-lesson data is consumed by backend assessment too. |
+| Starter session | `js/starter-sentence.js` owns the daily local counter and sentence sequence. `today.html` binds UI and speech recognition. | Progress carries across same-browser login. Analytics distinguish self-report and speech recognition. |
+| Native study progress | `app/mobile/src/services/repository.ts` stores local progress. Course catalog and session models are in `content` and `core`. | Saved words and review can sync with backend. The current on-device progress contract remains local. |
+| Review scheduling | Backend vocabulary routes reach both legacy scheduling and SM-2 through `srs-bridge.js`. Native also shows locally cached due dates. | Review rows, due times and explicit `SRS_ENGINE` deployment configuration need compatibility evidence before consolidation. |
+| Analytics | Backend event persistence with first-party web visitor context and account IDs where available. | Public event acceptance is allowlisted. Events, local browser progress and native progress carry different coverage. |
+| Configuration and presentation | Backend environment variables, `config/ai-config.js`, `config/performance.js` and the generated browser `/env.js`. Native has Expo config and its own theme. | Secrets are server-only. Browser/native themes and breakpoint rules each have runtime constraints. |
+
+## Dependency and technology inventory
+
+A syntax scan on public baseline `b054e45` and native `a824789` counted literal local imports, exports, `require`, HTML script/style references and CSS imports. It excluded tests, build scripts, vendor files and media. The counts are 173 backend modules with 504 local edges, 310 web files with 779 local edges, 8 extension files with 3 local edges, and 65 native files with 183 local edges. No strongly connected components with dependency cycles were identified in that explicit graph. Inline scripts, browser-global lookup, runtime dependency injection and computed paths still need an audit.
+
+Three runtime imports cross from the backend into the frontend reader implementation: `routes/content.js` requires sentence segmentation and first-lesson progress, and `services/coaching.js` requires sentence analysis. Backend static serving, asset compilation and tests also read frontend files by design. The browser graph resolves `/env.js` at runtime. Native images and fonts are bundled beyond the source graph.
+
+The backend uses CommonJS, Node's built-in HTTP server, PostgreSQL / `pg`, Redis-compatible cache clients and `node:test`. The web serves HTML/CSS with classic scripts and ES modules. The extension uses Manifest V3 messaging. The native client uses Expo, React Native, TypeScript, native modules and platform-specific config. Playwright covers web behavior and device sizes. Backend tests optionally use disposable PostgreSQL or Docker. Native JS and Android/JVM checks run separately on the native branch.
+
+See [decisions](decisions.md), [task pool](backlog.md) and [progress](progress.md).

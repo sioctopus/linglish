@@ -1,3 +1,4 @@
+const { parseBody } = require('../../utils/parsers');
 const { authenticate } = require('../../middleware/auth');
 const { sendError, sendJson, mapErrorToStatus } = require('../../middleware/error-handler');
 const { createCurationService, normalizeScope } = require('../../services/dictionary/curation');
@@ -15,23 +16,10 @@ async function requireAdmin(req) {
   return user;
 }
 
-async function parseLimitedJson(req, maxBytes = 16 * 1024) {
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > maxBytes) throw new Error('BODY_TOO_LARGE');
-    chunks.push(chunk);
-  }
-  if (!chunks.length) return {};
-  try {
-    const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('INVALID_JSON');
-    return parsed;
-  } catch (error) {
-    if (error.message === 'BODY_TOO_LARGE') throw error;
-    throw new Error('INVALID_JSON');
-  }
+async function parseLimitedJson(req) {
+  const body = await parseBody(req, { maxBytes: 16 * 1024 });
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('INVALID_JSON');
+  return body;
 }
 
 function scopeFromQuery(url, { curatedOnly = true } = {}) {

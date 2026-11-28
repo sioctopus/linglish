@@ -1,3 +1,4 @@
+const { parseBody } = require('../utils/parsers');
 const youtubeService = require('../services/youtube');
 const videoTranscription = require('../services/video-transcription');
 const dataStore = require('../data-store');
@@ -163,22 +164,6 @@ async function fetchTranscriptWithFallback(url, videoId, language, infoForDurati
 }
 
 /**
- * Parse request body
- */
-async function parseBody(req) {
-  const chunks = [];
-  for await (const chunk of req) {
-    chunks.push(chunk);
-  }
-  if (!chunks.length) return {};
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString());
-  } catch (err) {
-    return {};
-  }
-}
-
-/**
  * Authenticate request
  */
 async function authenticate(req) {
@@ -196,7 +181,7 @@ async function authenticate(req) {
 async function getVideoInfo(req, res) {
   try {
     await authenticate(req);
-    const body = await parseBody(req);
+    const body = await parseBody(req, { emptyOnInvalid: true });
     const { url } = body;
 
     if (!url || typeof url !== 'string') {
@@ -222,7 +207,7 @@ async function getVideoInfo(req, res) {
 async function getTranscript(req, res) {
   try {
     await authenticate(req);
-    const body = await parseBody(req);
+    const body = await parseBody(req, { emptyOnInvalid: true });
     const { url, language = 'en' } = body;
 
     if (!url || typeof url !== 'string') {
@@ -282,7 +267,7 @@ async function applyAutoDifficulty(videoId, transcriptData) {
 async function importVideo(req, res) {
   try {
     const user = await authenticate(req);
-    const body = await parseBody(req);
+    const body = await parseBody(req, { emptyOnInvalid: true });
     const { url, language = 'en', mode = 'permanent' } = body;
 
     if (!url || typeof url !== 'string') {
@@ -480,7 +465,7 @@ async function importVideo(req, res) {
 async function createTempSession(req, res) {
   try {
     await authenticate(req);
-    const body = await parseBody(req);
+    const body = await parseBody(req, { emptyOnInvalid: true });
     const { url, language = 'en' } = body;
 
     if (!url || typeof url !== 'string') {

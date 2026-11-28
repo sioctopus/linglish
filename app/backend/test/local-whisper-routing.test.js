@@ -14,6 +14,7 @@ async function transcribeAs({ paid, localAvailable, mediaLibrary }) {
   const filename = path.resolve(__dirname, '../routes/media-library.js');
   vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
     require(name) {
+      if (name === '../utils/parsers') return require('../utils/parsers');
       if (name === '../middleware/auth') return { authenticate: async () => ({ paid }) };
       if (name === '../services/entitlements') return { hasActivePaidEntitlement: user => user.paid };
       if (name === '../services/video-transcription') return { hasLocalWhisper: async () => { localChecks++; return localAvailable; } };

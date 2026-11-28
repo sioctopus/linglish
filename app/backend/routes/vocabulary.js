@@ -1,3 +1,4 @@
+const { parseBody } = require('../utils/parsers');
 /**
  * Vocabulary Routes Module
  * Handles all vocabulary management endpoints
@@ -257,20 +258,6 @@ function applyReviewOutcome(item, outcome) {
       intervalDays: isNaN(interval) ? 1 : interval,
     },
   };
-}
-
-// Helper: Parse JSON body from request
-async function parseBody(req) {
-  const chunks = [];
-  for await (const chunk of req) {
-    chunks.push(chunk);
-  }
-  if (!chunks.length) return {};
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  } catch (err) {
-    throw new Error('INVALID_JSON');
-  }
 }
 
 // Helper: Send JSON response

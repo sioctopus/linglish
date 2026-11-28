@@ -4,7 +4,7 @@ const dataStore = require('../../data-store');
 const { sendJson, sendError, mapErrorToStatus } = require('../../middleware/error-handler');
 const { authenticate } = require('../../middleware/auth');
 const { requireAiVocabToken } = require('../../middleware/ai-auth');
-const { parseBody } = require('../../utils/parsers');
+const { parseBody, parseRawBody } = require('../../utils/parsers');
 
 const STATIC_DIR = path.join(__dirname, '../../public');
 
@@ -677,9 +677,7 @@ async function registerAdminAnalyticsRoutes(pathname, req, res, url) {
   if (pathname === '/admin/visits/batch' && req.method === 'DELETE') {
     try {
       await requireAdmin(req);
-      const chunks = [];
-      for await (const chunk of req) chunks.push(chunk);
-      const body = JSON.parse(Buffer.concat(chunks).toString());
+      const body = JSON.parse((await parseRawBody(req)).toString('utf8'));
 
       if (!body.ids || !Array.isArray(body.ids)) {
         return sendError(res, 400, '需要提供ids数组');
@@ -697,9 +695,7 @@ async function registerAdminAnalyticsRoutes(pathname, req, res, url) {
   if (pathname === '/admin/visits/batch-delete' && req.method === 'POST') {
     try {
       await requireAdmin(req);
-      const chunks = [];
-      for await (const chunk of req) chunks.push(chunk);
-      const body = JSON.parse(Buffer.concat(chunks).toString());
+      const body = JSON.parse((await parseRawBody(req)).toString('utf8'));
 
       if (!body.ids || !Array.isArray(body.ids)) {
         return sendError(res, 400, '需要提供ids数组');
@@ -717,9 +713,7 @@ async function registerAdminAnalyticsRoutes(pathname, req, res, url) {
   if (pathname === '/admin/visits/delete-by-ip' && req.method === 'POST') {
     try {
       await requireAdmin(req);
-      const chunks = [];
-      for await (const chunk of req) chunks.push(chunk);
-      const body = JSON.parse(Buffer.concat(chunks).toString());
+      const body = JSON.parse((await parseRawBody(req)).toString('utf8'));
 
       if (!body.ip) {
         return sendError(res, 400, '需要提供ip参数');
@@ -1099,9 +1093,7 @@ async function registerAdminAnalyticsRoutes(pathname, req, res, url) {
   if (pathname === '/admin/videos/batch-update' && req.method === 'POST') {
     try {
       await requireAdminOrAiToken(req);
-      const chunks = [];
-      for await (const chunk of req) chunks.push(chunk);
-      const body = JSON.parse(Buffer.concat(chunks).toString());
+      const body = JSON.parse((await parseRawBody(req)).toString('utf8'));
 
       const { operations = [], dry_run = true } = body;
 

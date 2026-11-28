@@ -1,0 +1,13 @@
+# Architecture decisions
+
+## 001. Buffered request parsing belongs to the HTTP boundary
+
+**Status:** Implemented.
+
+Routes collected body chunks independently and disagreed on whether absent or malformed JSON meant empty input or an error. Existing callers also use raw signed webhook bytes, bounded JSON and binary audio, optional telemetry and streaming uploads.
+
+We considered requiring strict JSON with one universal byte limit and using a common reader with route-level policy. Changing validation and limits alongside relocation would change existing API behavior, especially for media. The selected implementation uses `app/backend/utils/parsers.js` for buffered byte collection and UTF-8 decoding. Routes specify existing bounds and malformed-input behavior and retain validation of fields and error codes. Raw payment bodies remain byte-for-byte. Optional metadata retains separate deadline and discard behavior. Upload handlers keep streaming.
+
+All known production routes that collected request chunks now use the shared parser. Four legacy admin operations and two dictionary operations retain native JSON decoding errors on top of the shared raw reader. Video routes preserve their existing null and malformed-body fallback and remove request-content previews. `http-request-body.test.js` exercises chunk boundaries, size and decoding policy, and checks for direct buffering patterns in routes.
+
+Deleting the shared parser would reintroduce byte handling and decoding into each route. The thin route adapters that remain capture documented route contracts, such as the roleplay error code and required-object checks.

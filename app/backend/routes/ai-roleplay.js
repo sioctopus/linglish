@@ -311,35 +311,13 @@ function reviewBodyLimit(dependencies) {
     : DEFAULT_REVIEW_BODY_LIMIT_BYTES;
 }
 
-function declaredContentLength(req) {
-  const raw = req?.headers?.['content-length'];
-  if (raw === undefined) return null;
-  const parsed = Number(raw);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
-}
-
 async function parseLimitedJsonBody(req, maxBytes) {
-  const declared = declaredContentLength(req);
-  if (declared !== null && declared > maxBytes) {
-    fail('REQUEST_BODY_TOO_LARGE');
-  }
-
-  const chunks = [];
-  let totalBytes = 0;
-  for await (const chunk of req) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
-    totalBytes += buffer.length;
-    if (totalBytes > maxBytes) {
-      fail('REQUEST_BODY_TOO_LARGE');
-    }
-    chunks.push(buffer);
-  }
-
-  if (!chunks.length) return {};
   try {
-    return JSON.parse(Buffer.concat(chunks, totalBytes).toString('utf8'));
-  } catch (_) {
-    fail('INVALID_JSON');
+    return await parseBody(req, { maxBytes, checkContentLength: true });
+  } catch (error) {
+    if (error.message === 'BODY_TOO_LARGE') fail('REQUEST_BODY_TOO_LARGE');
+    if (error.message === 'INVALID_JSON') fail('INVALID_JSON');
+    throw error;
   }
 }
 
