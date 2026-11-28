@@ -82,6 +82,17 @@ function installExpiryPresentation(h, options = {}) {
   return { alerts, timers };
 }
 
+test('access identity preserves the issued subject and recognizes temporary guest access', () => {
+  const { manager } = harness();
+  const normal = manager.getAccessIdentity(jwt(4102444800, { email: 'fixture@example.invalid' }));
+  const guest = manager.getAccessIdentity(jwt(4102444800, { sub: 9, email: 'guest_fixture@temp.linglish.local' }));
+  assert.equal(normal.id, '7');
+  assert.equal(normal.isGuest, false);
+  assert.equal(guest.id, '9');
+  assert.equal(guest.isGuest, true);
+  assert.equal(manager.getAccessIdentity('opaque'), null);
+});
+
 test('persistent unauthorized response renews and replays once with expiry presentation installed', async () => {
   const h = harness({
     initial: { authToken: jwt(1_800_003_600), linglish_refresh_token: 'initial-refresh' },

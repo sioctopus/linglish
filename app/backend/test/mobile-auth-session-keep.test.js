@@ -77,7 +77,7 @@ async function signIn(action, { previousRefresh, cancelDuringMedia = false } = {
   vm.runInContext(authManager, context, { filename: 'auth-manager.js' });
   for (const script of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)) {
     const source = script[1].match(/src="([^"?]+)(?:\?[^" ]*)?"/)?.[1];
-    if (['./js/auth-page.js', './js/visitor-context.js'].includes(source)) {
+    if (['./js/auth-page.js', './js/visitor-context.js', './js/onboarding-plan.js'].includes(source)) {
       vm.runInContext(fs.readFileSync(path.join(frontend, source), 'utf8'), context, { filename: source });
     } else if (!source && script[2].includes('const safeStorage =')) {
       vm.runInContext(script[2], context, { filename: 'mobile-auth.inline.js' });

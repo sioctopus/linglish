@@ -6,9 +6,9 @@ const {
   createFormController,
   createNavigation,
   loginPayload,
-  readOnboardingProfile,
   registerPayload,
 } = require('../../frontend/js/auth-page.js');
+const { createPlan } = require('../../frontend/js/onboarding-plan.js');
 
 test('login completion and telemetry use the current local return destination', () => {
   const origin = 'https://linglish.example';
@@ -92,7 +92,8 @@ test('both auth layouts share the existing account payload and onboarding data f
     linglish_onboarding_goal: 'Practice daily',
     linglish_onboarding_daily_minutes: '12.6',
   };
-  const profile = readOnboardingProfile(key => storage[key]);
+  const plan = createPlan({ getStorage: () => ({ getItem: key => storage[key] ?? null }) });
+  const profile = plan.registration().profile;
   assert.deepEqual(profile, {
     level: 'intermediate', daily_goal: 13, interests: ['Practice daily'], has_profile: true,
   });
@@ -104,7 +105,8 @@ test('both auth layouts share the existing account payload and onboarding data f
     username: 'Fixture', password: 'fixture', level: 'intermediate', phone: account,
     email: 'phone_15550000000@linglish.local', daily_goal: 13, interests: ['Practice daily'],
   });
-  const noProfile = readOnboardingProfile(() => { throw Error('storage unavailable'); });
+  const unavailable = createPlan({ getStorage: () => { throw Error('storage unavailable'); } });
+  const noProfile = unavailable.registration().profile;
   assert.deepEqual(registerPayload('learner@example.test', { ...register, profile: noProfile }), {
     username: 'Fixture', password: 'fixture', level: 'intermediate', email: 'learner@example.test',
   });

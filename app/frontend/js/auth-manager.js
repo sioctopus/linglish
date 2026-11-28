@@ -129,9 +129,17 @@
         }
     }
 
-    function tokenSubject(token) {
+    function accessIdentity(token) {
         const payload = decodeJwtPayload(token);
-        return payload && payload.sub != null ? String(payload.sub) : null;
+        if (payload?.sub == null) return null;
+        return {
+            id: String(payload.sub),
+            isGuest: /^guest_[a-z0-9]+@temp\.linglish\.local$/i.test(String(payload.email || '')),
+        };
+    }
+
+    function tokenSubject(token) {
+        return accessIdentity(token)?.id ?? null;
     }
 
     function accessExpired(token) {
@@ -406,6 +414,8 @@
             }
             return null;
         },
+
+        getAccessIdentity: accessIdentity,
 
         getTokenForSession: function (owner) {
             if (!owner) return null;

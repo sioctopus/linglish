@@ -83,23 +83,6 @@
     };
   }
 
-  function readOnboardingProfile(readPreference) {
-    try {
-      const level = readPreference('linglish_active_level') || readPreference('vocab_difficulty_filter');
-      const validLevel = ['beginner', 'intermediate', 'advanced'].includes(level) ? level : null;
-      const goal = readPreference('linglish_onboarding_goal');
-      const minutes = Number(readPreference('linglish_onboarding_daily_minutes') || '');
-      return {
-        level: validLevel,
-        daily_goal: Number.isFinite(minutes) && minutes >= 5 && minutes <= 180 ? Math.round(minutes) : null,
-        interests: goal ? [goal] : null,
-        has_profile: Boolean(validLevel || goal || minutes),
-      };
-    } catch (_) {
-      return { level: null, daily_goal: null, interests: null, has_profile: false };
-    }
-  }
-
   function loginPayload(account, password) {
     return account.includes('@') ? { password, email: account } : { password, phone: account };
   }
@@ -117,5 +100,5 @@
     return payload;
   }
 
-  return { createFormController, createNavigation, loginPayload, readOnboardingProfile, registerPayload };
+  return { createFormController, createNavigation, loginPayload, registerPayload };
 });

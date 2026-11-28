@@ -19,7 +19,8 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:wght@600;700&family=Manrope:wght@400;600;700;800&display=swap">
   <link rel="stylesheet" href="./styles/tokens.css?v=3">
   <script src="/env.js"></script>
-  <script src="./js/auth-manager.js?v=2026112714"></script>
+  <script src="./js/auth-manager.js?v=2026112715"></script>
+  <script src="./js/onboarding-plan.js?v=2026112715"></script>
 <script src="./js/nav-back.js?v=1"></script>
   <script src="./js/visitor-context.js?v=1"></script>
   <script src="./js/first-lesson-entry.js?v=2026112714"></script>
@@ -1640,10 +1641,7 @@
     let cancelStarterRecognition = null;
     let cancelStarterAudio = null;
     let starterAudioVoice = 'ava';
-    const PENDING_PROFILE_SYNC_KEY = 'linglish_onboarding_pending_profile_sync';
-    const ONBOARDING_LEVEL_KEY = 'linglish_active_level';
-    const ONBOARDING_GOAL_KEY = 'linglish_onboarding_goal';
-    const ONBOARDING_DAILY_MINUTES_KEY = 'linglish_onboarding_daily_minutes';
+    const onboardingPlan = window.LinglishOnboardingPlan;
 
     const LEVEL_META = {
       beginner: { name: '初级', desc: '核心 3000 词，适合建立真实输入和基础表达。' },
@@ -1752,40 +1750,14 @@
       return LEVEL_META[raw] ? raw : 'beginner';
     }
 
-    function readPendingOnboardingProfile() {
-      try {
-        if (localStorage.getItem(PENDING_PROFILE_SYNC_KEY) !== '1') return null;
-        const level = normalizeLevel(localStorage.getItem(ONBOARDING_LEVEL_KEY));
-        const goal = String(localStorage.getItem(ONBOARDING_GOAL_KEY) || '').trim();
-        const dailyGoal = Number(localStorage.getItem(ONBOARDING_DAILY_MINUTES_KEY));
-        const payload = { level };
-        if (Number.isFinite(dailyGoal) && dailyGoal >= 5 && dailyGoal <= 180) {
-          payload.daily_goal = Math.round(dailyGoal);
-        }
-        if (goal) payload.interests = [goal];
-        return payload;
-      } catch (_) {
-        return null;
-      }
-    }
-
     async function syncPendingOnboardingProfile() {
-      if (!state.accessOwner) return false;
-      const payload = readPendingOnboardingProfile();
-      if (!payload) return false;
-      try {
-        await requestPlan('/auth/profile', { method: 'PUT', body: payload });
-        try { localStorage.removeItem(PENDING_PROFILE_SYNC_KEY); } catch (_) {}
-        postEvent('onboarding_profile_synced', {
-          synced_level: payload.level || null,
-          synced_daily_goal: payload.daily_goal || null,
-          synced_goal: Array.isArray(payload.interests) ? payload.interests[0] : null,
-        });
-        return true;
-      } catch (err) {
-        console.warn('[Today] Failed to sync onboarding profile:', err);
-        return false;
-      }
+      const profile = await onboardingPlan.syncPending(state.accessOwner, API_BASE);
+      if (!profile) return;
+      postEvent('onboarding_profile_synced', {
+        synced_level: profile.level || 'beginner',
+        synced_daily_goal: profile.daily_goal,
+        synced_goal: profile.interests?.[0] ?? null,
+      });
     }
 
     function formatDuration(seconds) {
@@ -3078,12 +3050,9 @@
     function buildFallbackPlan() {
       const level = normalizeLevel(new URLSearchParams(location.search || '').get('level'));
       const meta = LEVEL_META[level];
-      let dailyGoal = 15;
-      let interest = '';
-      try {
-        dailyGoal = Number(localStorage.getItem(ONBOARDING_DAILY_MINUTES_KEY)) || 15;
-        interest = localStorage.getItem(ONBOARDING_GOAL_KEY) || '';
-      } catch (_) {}
+      const profile = onboardingPlan.preferences(state.accessOwner);
+      const dailyGoal = profile.daily_goal || 15;
+      const interest = profile.interests?.[0] || '';
       return {
         currentLevel: { level, name: meta.name, description: meta.desc },
         recommendation: interest

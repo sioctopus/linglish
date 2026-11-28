@@ -157,3 +157,11 @@ The browser-wide pending profile flag still affects both Today layouts and the a
 Merged public main at 91b09be (PR 14). Kept the managed access, guest transition, and first-lesson entry revisions. The integrated funnel checks the visitor and campaign through the router, landing, starter and auth, as well as Ava playback and the explicit system speech fallback. Today keeps its account-owned requests and analytics.
 
 The independent review verified both browser asset references and the combined funnel. The backend suite passed 1,568 tests with 36 skips. All 62 browser checks passed.
+
+## Batch 21. Account-owned survey retry and guest handoff
+
+The versioned plan owner replaces the shared pending flag and the duplicate profile retry in both Today layouts. Welcome saves the chosen level, goal and minutes as one snapshot, and retries use those values even when local display preferences change. Both auth forms consume only their submitted plan. An old registration or retry acknowledgement keeps a newer snapshot intact. Asset checks cover all five consumers and 89 AuthManager references.
+
+The desktop and mobile Chromium regressions turned red before the change and now verify that another account skips the upload, the initiating account can retry after a fresh sign-in, and a completed plan is not sent twice. Both registration layouts also verified the temporary guest handoff through the actual form. The review identified and rechecked upload ordering, storage readback, and account changes during registration completion.
+
+The backend suite passed 1,576 tests with 36 skips. All 66 browser checks passed. The Web Locks fallback and the single current survey policy are recorded in Decision 021.

@@ -687,7 +687,7 @@ for (const transition of ['replacement', 'sign-out']) {
     assert.equal(await page.evaluate(() => localStorage.getItem('linglish_onboarding_done')), null);
     assert.equal(events.some(event => event.event_name === 'onboarding_completed'), false);
     assert.equal(await page.evaluate(() => AuthManager.getToken()), transition === 'replacement' ? replacement : null);
-    assert.equal(await page.evaluate(() => localStorage.getItem('linglish_onboarding_pending_profile_sync')), null);
+    assert.equal(await page.evaluate(() => localStorage.getItem('linglish_onboarding_plan')), null);
     if (transition === 'sign-out') return;
 
     await page.evaluate(() => goToStep(steps.length - 1));
@@ -712,6 +712,129 @@ for (const transition of ['replacement', 'sign-out']) {
     await page.waitForURL(url => url.pathname === '/index-desktop.html');
     assert.equal(new URL(page.url()).searchParams.get('from'), 'onboarding_save_plan');
     assert.equal(await page.evaluate(() => localStorage.getItem('linglish_onboarding_goal')), 'daily');
+  });
+}
+
+for (const destination of ['/today.html', '/mobile-today.html']) {
+  test('pending survey sync belongs to its original account through ' + destination, { timeout: 20000 }, async (t) => {
+    const mobile = destination === '/mobile-today.html';
+    const context = await browser.newContext({ viewport: { width: mobile ? 393 : 1280, height: 800 }, serviceWorkers: 'block' });
+    t.after(() => context.close());
+    await context.addInitScript(() => { window.API_BASE = location.origin; });
+    const credential = (sub, sid) => 'eyJhbGciOiJub25lIn0.' +
+      Buffer.from(JSON.stringify({ sub, sid, exp: 4102444800 })).toString('base64url') + '.fixture';
+    const first = credential(7, 'survey-first');
+    const other = credential(9, 'survey-other');
+    const returned = credential(7, 'survey-return');
+    const writes = [];
+    await context.route('**/*', async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== origin) return route.abort();
+      if (url.pathname === '/auth/profile' && request.method() === 'PUT') {
+        const auth = request.headers().authorization;
+        writes.push({ auth, payload: request.postDataJSON() });
+        return route.fulfill({ status: auth === 'Bearer ' + first ? 503 : 200, json: { ok: true } });
+      }
+      if (url.pathname === '/users/me') {
+        return route.fulfill({ json: { id: request.headers().authorization === 'Bearer ' + other ? 9 : 7, level: 'beginner' } });
+      }
+      if (['fetch', 'xhr'].includes(request.resourceType()) && !/\.(js|css|html|json)$/.test(url.pathname)) {
+        return route.fulfill({ json: { success: true, items: [] } });
+      }
+      return route.continue();
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(5000);
+    await page.goto(origin + '/welcome.html');
+    const initial = await page.evaluate(async token => {
+      await AuthManager.saveLogin({ access_token: token }, true);
+      selectedGoal = '职场沟通';
+      selectedMinutes = '25';
+      selectedLevel = 'advanced';
+      return persistOnboardingProfile();
+    }, first);
+    assert.equal(initial.profileSynced, false);
+
+    async function openTrainingAs(token) {
+      assert.equal(await page.evaluate(access => AuthManager.saveLogin({ access_token: access }, true), token), true);
+      await Promise.all([
+        page.waitForRequest(req => new URL(req.url()).pathname === '/users/me' &&
+          req.headers().authorization === 'Bearer ' + token),
+        page.goto(origin + destination),
+      ]);
+    }
+
+    await openTrainingAs(other);
+    assert.equal(writes.length, 1, 'a different learner must never send the saved survey');
+    await openTrainingAs(returned);
+    assert.deepEqual(writes[1], {
+      auth: 'Bearer ' + returned,
+      payload: { level: 'advanced', daily_goal: 25, interests: ['职场沟通'] },
+    });
+    await openTrainingAs(returned);
+    assert.equal(writes.length, 2, 'a completed survey is not sent again');
+  });
+}
+
+for (const layout of ['desktop', 'mobile']) {
+  test(layout + ' registration preserves the temporary guest plan and consumes it once', { timeout: 18000 }, async (t) => {
+    const mobile = layout === 'mobile';
+    const context = await browser.newContext({ viewport: { width: mobile ? 393 : 1280, height: 800 }, serviceWorkers: 'block' });
+    t.after(() => context.close());
+    await context.addInitScript(() => { window.API_BASE = location.origin; });
+    const credential = (sub, email) => 'eyJhbGciOiJub25lIn0.' +
+      Buffer.from(JSON.stringify({ sub, email, sid: 'registration-' + sub, exp: 4102444800 })).toString('base64url') + '.fixture';
+    const guest = credential(7, 'guest_preview@temp.linglish.local');
+    const registered = credential(9, 'learner@example.invalid');
+    const writes = [];
+    const registrations = [];
+    await context.route('**/*', route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== origin) return route.abort();
+      if (url.pathname === '/auth/profile' && request.method() === 'PUT') writes.push(request.headers().authorization);
+      if (url.pathname === '/auth/register') {
+        registrations.push(request.postDataJSON());
+        return route.fulfill({ json: { access_token: registered, user: { id: 9 } } });
+      }
+      if (url.pathname === '/users/me') {
+        return route.fulfill({ json: { id: 9, username: 'Learner', level: 'advanced' } });
+      }
+      if (['fetch', 'xhr'].includes(request.resourceType()) && !/\.(js|css|html|json)$/.test(url.pathname)) {
+        return route.fulfill({ json: { success: true, items: [] } });
+      }
+      return route.continue();
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(5000);
+    await page.goto(origin + '/welcome.html');
+    const guestSave = await page.evaluate(async token => {
+      await AuthManager.saveLogin({ access_token: token }, false);
+      selectedGoal = '日常交流';
+      selectedMinutes = '25';
+      selectedLevel = 'advanced';
+      const result = await persistOnboardingProfile();
+      await AuthManager.clearToken({ skipRevoke: true, skipMediaSession: true });
+      return result;
+    }, guest);
+    assert.equal(guestSave.profileSynced, true);
+    await page.goto(origin + '/' + layout + '-auth.html?mode=register&next=%2Ftoday.html');
+    await page.locator('#register-account').fill('learner@example.invalid');
+    await page.locator('#register-username').fill('Learner');
+    await page.locator('#register-password').fill('fixture-password');
+    await page.locator(mobile ? '#register-confirm-password' : '#register-confirm').fill('fixture-password');
+    await page.locator('#agree-terms').check();
+    await Promise.all([
+      page.waitForRequest(request => new URL(request.url()).pathname === '/users/me' &&
+        new URL(request.frame().url()).pathname === '/today.html'),
+      page.locator('#register-submit').click(),
+    ]);
+    assert.equal(registrations.length, 1);
+    assert.equal(registrations[0].level, 'advanced');
+    assert.equal(registrations[0].daily_goal, 25);
+    assert.deepEqual(registrations[0].interests, ['日常交流']);
+    assert.deepEqual(writes, ['Bearer ' + guest], 'the registration already synchronized the plan');
   });
 }
 

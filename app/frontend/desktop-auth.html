@@ -3,10 +3,11 @@
 
 <head>
   <script src="/env.js"></script>
-  <script src="./js/auth-manager.js?v=2026112714"></script>
+  <script src="./js/auth-manager.js?v=2026112715"></script>
+  <script src="./js/onboarding-plan.js?v=2026112715"></script>
 <script src="./js/nav-back.js?v=1"></script>
   <script src="./js/visitor-context.js?v=1"></script>
-  <script src="./js/auth-page.js?v=2026112711"></script>
+  <script src="./js/auth-page.js?v=2026112715"></script>
   <script src="./guest-check.js?v=2026112708"></script>
   <script src="./js/oauth-bootstrap.js?v=2026112711"></script>
   <script src="./js/storage-helper.js"></script>
@@ -886,8 +887,8 @@
 
   <script>
     const toastEl = document.getElementById('toast');
-    const PENDING_PROFILE_SYNC_KEY = 'linglish_onboarding_pending_profile_sync';
-    const getStoredOnboardingProfile = () => LinglishAuthPage.readOnboardingProfile(key => localStorage.getItem(key));
+    const onboardingPlan = window.LinglishOnboardingPlan;
+    const getStoredOnboardingProfile = () => onboardingPlan.registration().profile;
     function toast(msg, type = 'info') { toastEl.textContent = msg; toastEl.style.display = 'block'; toastEl.style.background = type === 'error' ? '#b91c1c' : (type === 'success' ? '#065f46' : '#111827'); setTimeout(() => toastEl.style.display = 'none', 2200); }
     function authErrorText(message, fallback) {
       const code = String(message || '').trim();
@@ -969,8 +970,7 @@
     });
     function hasCompletedOnboarding() {
       try {
-        const value = localStorage.getItem('linglish_onboarding_done');
-        return value === '1' || value === 'true';
+        return onboardingPlan.hasFinished();
       } catch (_) {
         return false;
       }
@@ -1112,9 +1112,8 @@
         });
       } catch (_) {}
     }
-    async function postAuthEvent(eventName, extra = {}) {
+    async function postAuthEvent(eventName, extra = {}, token = window.AuthManager?.getToken()) {
       try {
-        const token = window.AuthManager?.getToken();
         if (!token) return;
 
         const context = getTrackingContext(getAuthMode());
@@ -1275,7 +1274,8 @@
       const level = document.getElementById('register-level').value || 'beginner';
       if (password !== confirm) { toast('两次输入的密码不一致', 'error'); return; }
       if (!agree) { toast('请先勾选同意协议', 'error'); return; }
-      const onboardingProfile = getStoredOnboardingProfile();
+      const registrationPlan = onboardingPlan.registration();
+      const onboardingProfile = registrationPlan.profile;
       const payload = LinglishAuthPage.registerPayload(account, { username, password, level, profile: onboardingProfile });
       setAuthPending(true);
       const submit = document.getElementById('register-submit');
@@ -1309,11 +1309,17 @@
           toast(j.message || '注册失败，请稍后重试', 'error');
           return;
         }
+        const issuedAccess = j.access_token || j.token || j.accessToken;
         if (await window.AuthManager?.saveLogin(j, true)) {
+          await registrationPlan.complete(issuedAccess);
+          const registeredAccess = window.AuthManager?.getTokenForSession(issuedAccess);
+          if (!registeredAccess) {
+            toast('账号已创建，请确认当前登录状态。', 'success');
+            return;
+          }
           window.GuestCheck?.clearGuestFlags();
           try {
             localStorage.setItem('userEmail', account);
-            localStorage.removeItem(PENDING_PROFILE_SYNC_KEY);
           } catch (_) { }
           leaving = true;
           void postAuthEvent('register_success', {
@@ -1322,12 +1328,19 @@
             primary_interest: onboardingProfile.interests?.[0] || null,
             profile_synced: onboardingProfile.has_profile,
             email_verification_delivery_configured: j.email_verification?.delivery_configured === true
-          });
+          }, registeredAccess);
           const verificationCopy = j.email_verification?.already_verified
             ? '注册成功，邮箱已验证！正在进入'
             : (j.email_verification?.delivery_configured ? '注册成功，验证邮件已发送！正在进入' : '注册成功！稍后可验证邮箱');
           toast(verificationCopy, 'success');
-          setTimeout(() => { location.href = getSafeNext(getDefaultAuthNext('register')); }, 500);
+          setTimeout(() => {
+            if (window.AuthManager?.getTokenForSession(issuedAccess)) {
+              location.href = getSafeNext(getDefaultAuthNext('register'));
+            } else {
+              setAuthPending(false);
+              submit.textContent = idleLabel;
+            }
+          }, 500);
           return;
         }
         toast('注册成功，请登录。', 'success');

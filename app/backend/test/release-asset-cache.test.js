@@ -76,7 +76,7 @@ test('all AuthManager preloads and scripts use a single revision newer than the 
       const url = new URL(match[1], 'https://app.example.test/' + path.relative(frontend, file).split(path.sep).join('/'));
       if (url.origin !== 'https://app.example.test' || url.pathname !== '/js/auth-manager.js') continue;
       const revision = url.searchParams.get('v');
-      assert.ok(/^\d{10}$/.test(revision || '') && Number(revision) >= 2026112714,
+      assert.ok(/^\d{10}$/.test(revision || '') && Number(revision) >= 2026112715,
         path.relative(frontend, file) + ' must load the current session ownership policy');
       revisions.add(revision);
     }
@@ -98,7 +98,11 @@ test('auth form and OAuth scripts match the current AuthManager contract', () =>
       if (!support.has(script.path)) continue;
       assert.ok(manager >= 0 && manager < index,
         `${path.relative(frontend, file)} must load AuthManager before ${script.path}`);
-      const currentRevision = script.path === '/js/first-lesson-entry.js' ? 2026112714 : 2026112711;
+      const currentRevision = {
+        '/js/auth-page.js': 2026112715,
+        '/js/first-lesson-entry.js': 2026112714,
+        '/js/oauth-bootstrap.js': 2026112711,
+      }[script.path];
       assert.ok(Number(script.version) >= currentRevision, `${script.path} must load the current auth flow`);
       usage.set(script.path, (usage.get(script.path) || 0) + 1);
     }
@@ -106,6 +110,26 @@ test('auth form and OAuth scripts match the current AuthManager contract', () =>
   for (const [script, count] of support) {
     assert.ok(usage.get(script) >= count, `${script} must retain its authentication consumers`);
   }
+});
+
+test('survey, Today and registration load the single onboarding plan owner', () => {
+  for (const page of ['welcome', 'today', 'mobile-today', 'desktop-auth', 'mobile-auth']) {
+    const file = path.join(frontend, page + '.html');
+    const scripts = pageScripts(file);
+    const plan = scripts.findIndex(script => script.path === '/js/onboarding-plan.js');
+    const manager = scripts.findIndex(script => script.path === '/js/auth-manager.js');
+    assert.ok(manager >= 0 && plan > manager, page);
+    assert.equal(scripts[plan].version, '2026112715');
+    if (page === 'mobile-today') {
+      const current = scripts.findIndex(script => script.path === '/js/mobile-today.js');
+      assert.ok(current > plan);
+      assert.equal(scripts[current].version, '2026112715');
+    }
+    const html = fs.readFileSync(file, 'utf8');
+    assert.doesNotMatch(html, /linglish_onboarding_(?:pending_profile_sync|plan)/);
+  }
+  const mobile = fs.readFileSync(path.join(frontend, 'js/mobile-today.js'), 'utf8');
+  assert.doesNotMatch(mobile, /linglish_onboarding_(?:pending_profile_sync|plan)/);
 });
 
 test('page trackers load the credential and visitor owners before tracking', () => {

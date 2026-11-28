@@ -539,7 +539,8 @@
   </div>
 
   <script src="./js/visitor-context.js?v=1"></script>
-  <script src="./js/auth-manager.js?v=2026112714"></script>
+  <script src="./js/auth-manager.js?v=2026112715"></script>
+  <script src="./js/onboarding-plan.js?v=2026112715"></script>
 <script src="./js/nav-back.js?v=1"></script>
   <script src="./js/oauth-bootstrap.js?v=2026112711"></script>
   <script>
@@ -559,7 +560,7 @@
     const loginSaveBtn = document.getElementById('loginSaveBtn');
     let currentStep = 0;
     let resultViewTracked = false;
-    const PENDING_PROFILE_SYNC_KEY = 'linglish_onboarding_pending_profile_sync';
+    const onboardingPlan = window.LinglishOnboardingPlan;
 
     const stepMeta = [
       { title: '1. 小测一下你的英语水平', desc: '4 道题，快速判断你适合的学习等级，并生成第一天训练闭环。' },
@@ -724,51 +725,12 @@
       const finalLevel = normalizeLevel(selectedLevel) || 'beginner';
       const goal = selectedGoal || null;
       const minutes = selectedMinutes ? Number(selectedMinutes) : null;
-      const owner = getToken();
-      let profileSynced = false;
-
-      if (owner) {
-        try {
-          const profileResponse = await fetch('/auth/profile', {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${owner}`
-            },
-            body: JSON.stringify({
-              level: finalLevel,
-              daily_goal: minutes ?? undefined,
-              interests: goal ? [goal] : undefined
-            })
-          });
-          profileSynced = profileResponse.ok;
-          if (!profileResponse.ok) {
-            const error = await profileResponse.json().catch(() => null);
-            void window.AuthManager.discardRejectedAccess(owner, profileResponse.status, error);
-          }
-        } catch (e) {
-          console.warn('Failed to save level:', e);
-        }
-      }
-
-      const token = window.AuthManager?.getTokenForSession(owner) ?? null;
-      if (owner ? !token : getToken()) {
-        document.getElementById('save-plan-desc').textContent = '登录状态已变化，请确认账号后重新保存。';
+      const saved = await onboardingPlan.save({ level: finalLevel, goal, minutes });
+      if (!saved) {
+        document.getElementById('save-plan-desc').textContent = '登录状态已变化，或计划已更新，请重新确认后保存。';
         return null;
       }
-      profileSynced = profileSynced && Boolean(token);
-
-      try {
-        localStorage.setItem('linglish_active_level', finalLevel);
-        localStorage.setItem('vocab_difficulty_filter', finalLevel);
-        localStorage.setItem('linglish_onboarding_goal', goal ?? '');
-        localStorage.setItem('linglish_onboarding_daily_minutes', minutes ?? '');
-        localStorage.setItem('linglish_onboarding_done', '1');
-        if (profileSynced) localStorage.removeItem(PENDING_PROFILE_SYNC_KEY);
-        else localStorage.setItem(PENDING_PROFILE_SYNC_KEY, '1');
-      } catch (e) {
-        console.warn('Cannot save onboarding data:', e);
-      }
+      const { token, profileSynced } = saved;
 
       postEvent('onboarding_completed', {
         final_level: finalLevel,
@@ -879,27 +841,19 @@
 
     document.addEventListener('DOMContentLoaded', async () => {
       if ((await window.LinglishOAuthBootstrap?.ready)?.error) return;
-      const done = (() => {
-        try {
-          const value = localStorage.getItem('linglish_onboarding_done');
-          return value === '1' || value === 'true';
-        } catch (_) { return false; }
-      })();
-      if (done) {
-        let level = null;
-        try { level = localStorage.getItem('linglish_active_level'); } catch (_) {}
-        window.location.href = getTodayHref(level, 'onboarding_done');
+      if (onboardingPlan.hasFinished()) {
+        window.location.href = getTodayHref(onboardingPlan.preferences(getToken()).level, 'onboarding_done');
         return;
       }
       skipLink.href = getTodayHref(null, 'onboarding_skip');
       updateNavState();
       postEvent('onboarding_started');
-      skipLink.addEventListener('click', () => {
-        try {
-          localStorage.setItem('linglish_onboarding_done', '1');
-          localStorage.removeItem(PENDING_PROFILE_SYNC_KEY);
-        } catch (_) { }
+      skipLink.addEventListener('click', async event => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        await onboardingPlan.skip();
         postEvent('onboarding_skipped');
+        window.location.href = skipLink.href;
       });
     });
   </script>

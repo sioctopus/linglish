@@ -23,10 +23,6 @@
     practiceProgress: 'linglish_today_practice_progress',
     autoNext: 'linglish_today_auto_next', // 'prompt' | 'review' | 'today'
     autoNextUserSet: 'linglish_today_auto_next_user_set', // '1' when user explicitly changed
-    activeLevel: 'linglish_active_level',
-    onboardingGoal: 'linglish_onboarding_goal',
-    onboardingMinutes: 'linglish_onboarding_daily_minutes',
-    pendingProfileSync: 'linglish_onboarding_pending_profile_sync',
   };
 
   const DAILY_SENTENCE_TARGET = 5;
@@ -39,6 +35,7 @@
   let pronunciationProfile = null;
   let pronunciationProfileController = null;
   let todayUserInfo = null;
+  let todayAccessOwner = null;
 
   const FEEDBACK_QUEUE_KEY = 'plan_feedback_queue';
   const FEEDBACK_QUEUE_MAX = 50;
@@ -339,20 +336,13 @@
   }
 
   function getLocalOnboardingProfile() {
-    try {
-      const rawLevel = localStorage.getItem(STORAGE.activeLevel) || localStorage.getItem('vocab_difficulty_filter') || '';
-      const level = ['beginner', 'intermediate', 'advanced'].includes(rawLevel) ? rawLevel : null;
-      const minutes = Number(localStorage.getItem(STORAGE.onboardingMinutes) || '');
-      const goal = String(localStorage.getItem(STORAGE.onboardingGoal) || '').trim();
-      return {
-        level,
-        dailyGoal: Number.isFinite(minutes) && minutes >= 5 && minutes <= 180 ? Math.round(minutes) : null,
-        goal: goal || null,
-        hasProfile: Boolean(level || goal || minutes),
-      };
-    } catch (_) {
-      return { level: null, dailyGoal: null, goal: null, hasProfile: false };
-    }
+    const profile = window.LinglishOnboardingPlan.preferences(todayAccessOwner);
+    return {
+      level: profile.level,
+      dailyGoal: profile.daily_goal,
+      goal: profile.interests?.[0] ?? null,
+      hasProfile: profile.has_profile,
+    };
   }
 
   function profileToMode(profile) {
@@ -471,37 +461,6 @@
       return info;
     } catch (_) { }
     return null;
-  }
-
-  async function syncPendingOnboardingProfile(token) {
-    const profile = getLocalOnboardingProfile();
-    if (!token || !profile.hasProfile) return false;
-    let shouldSync = false;
-    try {
-      shouldSync = localStorage.getItem(STORAGE.pendingProfileSync) === '1';
-    } catch (_) { }
-    if (!shouldSync) return false;
-
-    const payload = {
-      level: profile.level || 'beginner',
-      daily_goal: profile.dailyGoal || undefined,
-      interests: profile.goal ? [profile.goal] : undefined,
-    };
-    try {
-      const res = await fetch(`${API_BASE}/auth/profile`, {
-        method: 'PUT',
-        headers: {
-          ...headers(token),
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-      });
-      if (res.ok) {
-        try { localStorage.removeItem(STORAGE.pendingProfileSync); } catch (_) { }
-        return true;
-      }
-    } catch (_) { }
-    return false;
   }
 
   function getLevelLabel(level) {
@@ -1282,13 +1241,15 @@
   }
 
   async function main() {
-    const token = getToken();
-    if (!token) {
+    todayAccessOwner = getToken();
+    if (!todayAccessOwner) {
       try { window.location.href = './mobile-auth.html'; } catch (_) { }
       return;
     }
     flushFeedbackQueue().catch(() => {});
-    await syncPendingOnboardingProfile(token);
+    await window.LinglishOnboardingPlan.syncPending(todayAccessOwner, API_BASE);
+    const token = window.AuthManager?.getTokenForSession(todayAccessOwner);
+    if (!token) return;
     const userInfo = await loadUserHeader(token);
     todayUserInfo = userInfo || null;
     const renderFirstLessonResume = () => {
