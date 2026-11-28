@@ -286,6 +286,33 @@
     .next-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 22px; }
     .starter-sentence { margin-top: 18px; padding: 16px; border: 1px solid rgba(15, 118, 110, 0.28); border-radius: 16px; background: #fff; }
     .starter-sentence[hidden] { display: none; }
+    .starter-title { display: none; }
+    .starter-entry .hero {
+      grid-template-columns: minmax(0, 1fr);
+      max-width: 720px;
+      margin-inline: auto;
+    }
+    .starter-entry .hero-main { padding: 0; }
+    .starter-entry .hero-main > :not(#starter-sentence),
+    .starter-entry .hero-panel { display: none; }
+    .starter-entry .starter-sentence {
+      margin: 0;
+      padding: clamp(18px, 5vw, 38px);
+      border: 0;
+      border-radius: inherit;
+    }
+    .starter-entry .starter-title {
+      display: block;
+      margin: 0 0 14px;
+      font-size: clamp(26px, 5vw, 38px);
+    }
+    .starter-entry .starter-line {
+      font-family: var(--lx-font-display, Georgia, serif);
+      font-size: clamp(1.5rem, 4vw, 2.5rem);
+      line-height: 1.25;
+    }
+    .starter-actions .btn { min-height: 44px; }
+    .starter-entry .hero ~ :not(#day-end) { display: none; }
     .starter-line { margin: 0 0 8px; font-size: 1.35rem; line-height: 1.5; font-weight: 700; }
     .starter-count { margin: 0 0 8px; color: var(--teal-strong); font-size: .85rem; font-weight: 700; }
     .starter-translation { margin: 0 0 14px; color: var(--muted); }
@@ -1399,15 +1426,16 @@
         </div>
         <div id="starter-sentence" class="starter-sentence" hidden>
           <p id="starter-count" class="starter-count"></p>
+          <h1 class="starter-title">先听，再跟读</h1>
           <p id="starter-line" class="starter-line" lang="en"></p>
           <p id="starter-translation" class="starter-translation"></p>
           <p id="starter-note" class="starter-note" role="status"></p>
-          <div class="next-actions">
-            <button type="button" class="btn btn-secondary" id="starter-listen">听原声</button>
-            <button type="button" class="btn btn-primary" id="starter-record">跟读这句</button>
+          <div class="next-actions starter-actions">
+            <button type="button" class="btn btn-primary" id="starter-listen">试听这句</button>
+            <button type="button" class="btn btn-secondary" id="starter-record">用麦克风跟读</button>
             <button type="button" class="btn btn-secondary" id="starter-self" hidden>我已自行跟读</button>
             <a class="btn btn-secondary" id="starter-account" hidden>登录或注册，继续学习</a>
-            <button type="button" class="btn btn-primary" id="starter-again" hidden>再来一句</button>
+            <button type="button" class="btn btn-primary" id="starter-again" hidden>下一句</button>
             <a class="btn btn-secondary" id="starter-stop" href="#day-end" hidden>今天到这</a>
           </div>
         </div>
@@ -1609,6 +1637,8 @@
     };
     const COMMITMENT_KEY = 'linglish_next_training_commitment';
     const FIRST_LESSON_COMPLETION_KEY = 'linglish_first_lesson_completion';
+    const starterEntryRequested = new URLSearchParams(location.search).get('starter') === '1';
+    let cancelStarterRecognition = null;
     const PENDING_PROFILE_SYNC_KEY = 'linglish_onboarding_pending_profile_sync';
     const ONBOARDING_LEVEL_KEY = 'linglish_active_level';
     const ONBOARDING_GOAL_KEY = 'linglish_onboarding_goal';
@@ -2042,7 +2072,7 @@
       panel.dataset.answered = 'false';
       setText('starter-count', item.finished ? '今日练习完成' : item.index < 3 ? `首课 · 第 ${item.index + 1} / 3 句` : `加练 · 第 ${item.index - 2} / 2 句`);
       setText('starter-translation', item.translation);
-      document.getElementById('starter-self').hidden = item.finished || Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+      document.getElementById('starter-self').hidden = item.finished;
       updateStarterAccountLink(item.spoken);
       const listen = document.getElementById('starter-listen');
       const record = document.getElementById('starter-record');
@@ -2050,7 +2080,10 @@
       const stop = document.getElementById('starter-stop');
       const finished = item.finished;
       if (listen) listen.hidden = finished;
-      if (record) record.hidden = finished || !(window.SpeechRecognition || window.webkitSpeechRecognition);
+      if (record) {
+        record.hidden = finished || !(window.SpeechRecognition || window.webkitSpeechRecognition);
+        record.textContent = '用麦克风跟读';
+      }
       if (again) again.hidden = true;
       if (stop) stop.hidden = !finished;
       if (finished && note) note.textContent = '今天的 5 句说完了。可以停在这里。';
@@ -2071,7 +2104,8 @@
 
     function updateStarterAccountLink(spoken) {
       const link = document.getElementById('starter-account');
-      link.hidden = spoken < 3 || hasRegisteredAccount();
+      const accountSession = state.token && !isTemporaryGuestUser();
+      link.hidden = spoken < 3 || hasRegisteredAccount() || Boolean(accountSession);
       if (!link.hidden) link.href = buildAuthHref({ mode: 'register', source: 'starter_continue' });
     }
 
@@ -2105,7 +2139,7 @@
       if (recordBtn) recordBtn.hidden = true;
       if (again) {
         again.hidden = record.spoken >= item.total;
-        again.textContent = record.spoken === 3 ? '再练两句' : '再来一句';
+        again.textContent = record.spoken === 3 ? '再练两句' : '下一句';
       }
       if (stop) stop.hidden = false;
     }
@@ -2113,48 +2147,71 @@
     function recognizeStarterSentence() {
       const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
       const record = document.getElementById('starter-record');
-      if (!Recognition || record.disabled) return;
-      const self = document.getElementById('starter-self');
+      const item = starterState();
+      if (!Recognition || record.disabled || !item || item.finished) return;
+      const listen = document.getElementById('starter-listen');
       const note = document.getElementById('starter-note');
-      const fallback = () => {
+      const sentenceNumber = item.index + 1;
+      let settled = false;
+      const finish = (said, reason) => {
+        if (settled) return;
+        settled = true;
+        cancelStarterRecognition = null;
         record.disabled = false;
-        record.textContent = '重试跟读';
-        self.hidden = false;
-        note.textContent = '这次没有识别到声音。可以重试，也可以自己读一遍后继续。';
+        listen.disabled = false;
+        if (said) {
+          settleStarterSentence(said);
+          return;
+        }
+        if (!reason) return;
+        record.textContent = '重试麦克风跟读';
+        note.textContent = reason === 'permission'
+          ? '麦克风未授权。也可以自己读一遍，点「我已自行跟读」继续。'
+          : '这次没有识别到声音。可以重试，也可以自己读一遍后继续。';
+        postEvent('starter_speech_error', { sentence_number: sentenceNumber, reason });
       };
-      self.hidden = true;
+      listen.disabled = true;
       record.disabled = true;
       record.textContent = '正在听你说…';
+      postEvent('starter_speech_attempt', { sentence_number: sentenceNumber });
       try {
         const recognition = new Recognition();
+        cancelStarterRecognition = () => {
+          finish('');
+          try { recognition.abort(); } catch (_) {}
+        };
         recognition.lang = 'en-US';
         recognition.interimResults = false;
         recognition.maxAlternatives = 1;
-        let settled = false;
-        const finish = (said) => {
-          if (settled) return;
-          settled = true;
-          if (!said) { fallback(); return; }
-          record.disabled = false;
-          record.textContent = '跟读这句';
-          settleStarterSentence(said);
+        recognition.onresult = (event) => finish(event.results?.[0]?.[0]?.transcript?.trim(), 'no_speech');
+        recognition.onerror = ({ error }) => {
+          const reasons = {
+            'not-allowed': 'permission',
+            'service-not-allowed': 'permission',
+            'no-speech': 'no_speech',
+            'audio-capture': 'microphone',
+            network: 'network',
+          };
+          finish('', Object.hasOwn(reasons, error) ? reasons[error] : 'unavailable');
         };
-        recognition.onresult = (event) => finish(event.results?.[0]?.[0]?.transcript?.trim());
-        recognition.onerror = recognition.onend = () => finish('');
+        recognition.onend = () => finish('', 'no_speech');
         recognition.start();
-      } catch (_) { fallback(); }
+      } catch (_) { finish('', 'unavailable'); }
     }
 
     function openStarterSentence() {
       const panel = document.getElementById('starter-sentence');
       const start = document.getElementById('first-lesson-start');
       if (!panel || !window.LinglishStarterSentence) return;
+      if (starterEntryRequested) document.body.classList.add('starter-entry');
       if (start) start.hidden = true;
       panel.hidden = false;
-      renderStarterSentence();
       if (panel.dataset.open !== '1') {
         panel.dataset.open = '1';
+        renderStarterSentence();
         postEvent('starter_practice_view', { sentence_number: Number(panel.dataset.index) + 1 });
+      } else {
+        updateStarterAccountLink(starterState()?.spoken || 0);
       }
     }
 
@@ -2165,12 +2222,20 @@
       const stop = document.getElementById('starter-stop');
       if (listen) listen.addEventListener('click', () => {
         const item = starterState();
-        if (!item) return;
-        if (!window.LinglishStarterSentence.speak(item.sentence, window.speechSynthesis, window.SpeechSynthesisUtterance)) {
+        if (!item || item.finished) return;
+        let requested = false;
+        try {
+          requested = window.LinglishStarterSentence.speak(item.sentence, window.speechSynthesis, window.SpeechSynthesisUtterance);
+        } catch (_) {}
+        postEvent('starter_audio_request', { sentence_number: item.index + 1, outcome: requested ? 'requested' : 'unavailable' });
+        if (!requested) {
           setText('starter-note', '当前浏览器无法朗读，可以看着原句开口练习。');
         }
       });
-      document.getElementById('starter-self').addEventListener('click', () => settleStarterSentence(null));
+      document.getElementById('starter-self').addEventListener('click', () => {
+        cancelStarterRecognition?.();
+        settleStarterSentence(null);
+      });
       if (record) record.addEventListener('click', recognizeStarterSentence);
       if (again) again.addEventListener('click', () => renderStarterSentence());
       if (stop && document.getElementById('day-end')) {
@@ -3110,12 +3175,8 @@
     }
 
     function resumeStarterIfNeeded() {
-      let requested = false;
-      try {
-        requested = new URLSearchParams(window.location.search).get('starter') === '1';
-      } catch (_) { }
       const saved = readFirstLessonCompletion();
-      if (requested || (saved && saved.source === 'starter-sentence')) openStarterSentence();
+      if (starterEntryRequested || (saved && saved.source === 'starter-sentence')) openStarterSentence();
     }
 
     function renderFirstLessonResume() {
@@ -3160,6 +3221,7 @@
       bindCommitmentControls();
       state.token = getToken();
       renderTopbarAuthAction();
+      if (starterEntryRequested) openStarterSentence();
       if (!state.token) {
         showGuestMode();
         return;

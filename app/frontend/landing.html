@@ -560,6 +560,34 @@
       line-height: 1.7;
     }
 
+    .hero-starter {
+      max-width: 430px;
+      margin: 20px 0 0;
+      padding: 12px 16px;
+      border-inline-start: 3px solid var(--green-strong);
+      border-radius: 0 12px 12px 0;
+      background: #edf6f1;
+    }
+
+    .hero-starter figcaption {
+      color: var(--green-strong);
+      font-size: 13px;
+      font-weight: 800;
+    }
+
+    .hero-starter blockquote {
+      margin: 4px 0;
+      font-family: Fraunces, Georgia, serif;
+      font-size: clamp(20px, 2.5vw, 28px);
+      line-height: 1.22;
+    }
+
+    .hero-starter p {
+      margin: 0;
+      color: #4b5160;
+      font-size: 14px;
+    }
+
     .hero-actions {
       display: flex;
       flex-wrap: wrap;
@@ -1808,9 +1836,14 @@
       <div class="hero-shell">
       <div class="hero-content">
         <h1 id="hero-title">Linglish</h1>
-        <p class="hero-copy">今天先开口说 3 句英语。听一句，跟读一句，练完还可以加练两句。</p>
+        <p class="hero-copy">今天先开口说 3 句英语。每句都有中文，可以试听，也可以自己跟读。</p>
+        <figure class="hero-starter" id="hero-starter" hidden>
+          <figcaption>首课第一句</figcaption>
+          <blockquote id="hero-starter-line" lang="en"></blockquote>
+          <p id="hero-starter-translation"></p>
+        </figure>
         <div class="hero-actions">
-          <button class="btn btn-primary" id="btn-start" type="button" data-track="hero_start_first_lesson">免注册练 3 句</button>
+          <a class="btn btn-primary" id="btn-start" href="./today.html?from=landing_first_lesson&amp;starter=1" data-track="hero_start_first_lesson">免注册练 3 句</a>
           <a class="btn btn-secondary" href="/download" data-track="hero_app_download">下载安卓 App</a>
         </div>
         <div class="hero-links">
@@ -2151,7 +2184,7 @@
           <div class="conversion-actions">
             <a class="btn btn-secondary" href="./pricing.html?from=landing_final&intent=plans#plans" data-track="final_pricing">查看会员方案</a>
             <a class="btn btn-secondary" href="./pricing.html?from=landing_final&intent=team#team-demo" data-track="final_team_demo">团队/学校试用</a>
-            <button class="btn btn-primary" id="btn-final" type="button" data-track="final_start">免注册练 3 句</button>
+            <a class="btn btn-primary" id="btn-final" href="./today.html?from=landing_final_first_lesson&amp;starter=1" data-track="final_start">免注册练 3 句</a>
           </div>
         </div>
       </div>
@@ -2177,6 +2210,7 @@
   <script src="./js/visitor-context.js?v=1"></script>
   <script src="./js/auth-manager.js?v=2026103101"></script>
   <script src="./js/first-lesson-entry.js?v=2026103001"></script>
+  <script src="./js/starter-sentence.js?v=2026112701"></script>
   <script>
     const VISITOR_ID_KEY = 'linglish_visitor_id';
     const landingParams = new URLSearchParams(window.location.search || '');
@@ -2307,17 +2341,11 @@
         : 'index-desktop.html?from=landing';
     }
 
-    function landingStarterHref(source) {
-      return `./today.html?from=${encodeURIComponent(source)}&starter=1`;
-    }
-
     function startLandingFirstLesson(event, source) {
-      event.preventDefault();
+      if (!window.LinglishFirstLessonEntry || event.button !== 0 ||
+          event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const trigger = event.currentTarget;
-      if (!window.LinglishFirstLessonEntry) {
-        window.location.assign(landingStarterHref(source));
-        return;
-      }
+      event.preventDefault();
       window.LinglishFirstLessonEntry.start({
         trigger,
         source,
@@ -2325,8 +2353,15 @@
         quietFailure: true,
       }).catch((error) => {
         console.warn('[Landing] First lesson entry failed:', error);
-        window.location.assign(landingStarterHref(source));
+        window.location.assign(trigger.href);
       });
+    }
+
+    const starterPreview = window.LinglishStarterSentence?.current(null);
+    if (starterPreview) {
+      document.getElementById('hero-starter-line').textContent = starterPreview.sentence;
+      document.getElementById('hero-starter-translation').textContent = starterPreview.translation;
+      document.getElementById('hero-starter').hidden = false;
     }
 
     document.addEventListener('click', event => {

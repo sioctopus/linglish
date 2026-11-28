@@ -221,19 +221,32 @@ test('first-run phone setup fits in a dismissible bottom sheet', { timeout: 1500
 for (const [width, height] of [[360, 640], [1280, 800]]) {
   test(`anonymous starter through existing-account recovery at ${width}px`, { timeout: 30000 }, async (t) => {
     const mobile = width < 768;
-    const context = await browser.newContext({ viewport: { width, height } });
+    const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block' });
     t.after(() => context.close());
     await context.addInitScript((simulateDenial) => {
       window.API_BASE = location.origin;
+      window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+      window.speechSynthesis.speak = utterance => { window.fixtureSpoken = utterance.text; };
       window.SpeechRecognition = undefined;
       window.webkitSpeechRecognition = simulateDenial ? class {
-        start() { this.onerror({ error: 'not-allowed' }); this.onend(); }
+        start() {
+          if (window.fixtureRecognitionStarted) return;
+          window.fixtureRecognitionStarted = true;
+          this.onerror({ error: 'not-allowed' });
+          this.onend();
+        }
+        abort() {
+          window.fixtureRecognitionAborted = true;
+          this.onend();
+        }
       } : undefined;
     }, !mobile);
     const events = [];
     let registers = 0;
     let releaseRequest;
     const hold = new Promise(resolve => { releaseRequest = resolve; });
+    let releaseProfile;
+    const pendingProfile = new Promise(resolve => { releaseProfile = resolve; });
     await context.route('**/*', async route => {
       const request = route.request();
       const url = new URL(request.url());
@@ -242,7 +255,10 @@ for (const [width, height] of [[360, 640], [1280, 800]]) {
         const payload = Buffer.from(JSON.stringify({ userId: 7, exp: 4102444800 })).toString('base64url');
         return route.fulfill({ json: { access_token: 'eyJhbGciOiJIUzI1NiJ9.' + payload + '.fixture', user: { id: 7 } } });
       }
-      if (url.pathname === '/users/me') return route.fulfill({ json: { id: 7, level: 'beginner' } });
+      if (url.pathname === '/users/me') {
+        if (new URL(request.frame().url()).pathname === '/today.html') await pendingProfile;
+        return route.fulfill({ json: { id: 7, level: 'beginner' } });
+      }
       if (url.pathname === '/auth/register') {
         registers++;
         await hold;
@@ -260,14 +276,34 @@ for (const [width, height] of [[360, 640], [1280, 800]]) {
     const primary = page.locator('#btn-start');
     const rect = await primary.boundingBox();
     assert.ok(rect && rect.y >= 0 && rect.y + rect.height <= height);
+    assert.match(await primary.getAttribute('href') || '', /today\.html.*starter=1/);
+    const preview = await page.locator('#hero-starter-line').innerText();
+    assert.equal(preview, 'I was responsible for the meeting.');
+    await page.screenshot({ path: path.join(output, `starter-home-${width}.png`) });
     await primary.click();
     await page.waitForURL('**/today.html?*starter=1');
+    await page.locator('#starter-line').waitFor();
+    assert.equal(await page.locator('#starter-line').innerText(), preview);
+    assert.equal(await page.locator('#hero-title').isVisible(), false);
+    assert.equal(await page.locator('.hero-panel').isVisible(), false);
+    const listen = page.locator('#starter-listen');
+    const listenBox = await listen.boundingBox();
+    assert.ok(listenBox && listenBox.y >= 0 && listenBox.y + listenBox.height <= height);
+    await page.screenshot({ path: path.join(output, `starter-lesson-${width}.png`) });
+    await listen.click();
+    assert.equal(await page.evaluate(() => window.fixtureSpoken), preview);
     const self = page.locator('#starter-self');
+    assert.equal(await self.isVisible(), true);
     for (let n = 1; n <= 3; n++) {
       assert.match(await page.locator('#starter-count').innerText(), new RegExp(n + ' / 3'));
       assert.ok((await page.locator('#starter-translation').innerText()).length);
-      if (!mobile) await page.locator('#starter-record').click();
+      if (!mobile && n <= 2) {
+        await page.locator('#starter-record').click();
+        if (n === 1) assert.match(await page.locator('#starter-note').innerText(), /麦克风/);
+        else assert.equal(await self.isEnabled(), true);
+      }
       await self.click();
+      if (!mobile && n === 2) assert.equal(await page.evaluate(() => window.fixtureRecognitionAborted), true);
       if (n < 3) await page.locator('#starter-again').click();
     }
     assert.match(await page.locator('#starter-note').innerText(), /三句练完/);
@@ -303,12 +339,23 @@ for (const [width, height] of [[360, 640], [1280, 800]]) {
     assert.deepEqual(events.filter(e => e.event_name === 'starter_sentence_practised').map(e => e.properties.sentence_number), [1, 2, 3]);
     assert.ok(events.some(e => e.event_name === 'auth_submit_error' && e.properties.auth_mode === 'register'));
     assert.equal(events.filter(e => e.event_name === 'starter_practice_view').length, 1);
+    assert.equal(events.find(e => e.event_name === 'starter_audio_request')?.properties.outcome, 'requested');
+    assert.equal(events.filter(e => e.event_name === 'starter_speech_attempt').length, mobile ? 0 : 2);
+    assert.equal(events.filter(e => e.event_name === 'starter_speech_error').length, mobile ? 0 : 1);
+    assert.equal(events.find(e => e.event_name === 'starter_speech_error')?.properties.reason, mobile ? undefined : 'permission');
     await page.locator('#login-password').fill('fixture-password');
+    const loadingProfile = page.waitForRequest(request => new URL(request.url()).pathname === '/users/me' &&
+      new URL(request.frame().url()).pathname === '/today.html');
     await page.locator('#login-submit').click();
-    await page.waitForURL('**/today.html?from=starter_continue&starter=1');
-    await page.waitForFunction(() => document.querySelector('#starter-count')?.textContent.includes('加练'));
-    assert.equal(await page.locator('#starter-count').innerText(), '加练 · 第 1 / 2 句');
-    assert.match(await page.locator('#starter-line').innerText(), /I will send the notes today/);
-    assert.equal(await page.locator('#starter-account').isVisible(), false);
+    try {
+      await page.waitForURL('**/today.html?from=starter_continue&starter=1');
+      await loadingProfile;
+      await page.waitForFunction(() => document.querySelector('#starter-count')?.textContent.includes('加练'));
+      assert.equal(await page.locator('#starter-count').innerText(), '加练 · 第 1 / 2 句');
+      assert.match(await page.locator('#starter-line').innerText(), /I will send the notes today/);
+      assert.equal(await page.locator('#starter-account').isVisible(), false);
+    } finally {
+      releaseProfile();
+    }
   });
 }
