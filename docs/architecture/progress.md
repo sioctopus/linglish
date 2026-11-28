@@ -99,3 +99,9 @@ The mobile forms now use `AuthManager` for cached-session recovery and credentia
 The independent review identified a slow renewal that could redirect while the person was signing in. Two regression cases keep the form active when renewal arrives during a manual request or after a rejected password. The cases explicitly wait for the real page handler to start renewal. Cached navigation still works for usable access without a competing submission.
 
 The backend suite passed 1,540 tests with 36 skips. All 50 browser checks passed. The desktop login forms and the legacy session capture inside the fetch wrapper are next.
+
+## Upstream integration. Website starter experience
+
+Integrated public main at `809711e`. The starter layout, audio and microphone coordination, and pending-profile analytics remain intact. The combined browser journey verifies the same visitor identity from the entry route through login and back to the next sentence, including while the returning profile is still pending. Landing and Today keep the current shared asset revisions.
+
+The combined tree passed 1,540 backend tests with 36 skips and all 50 browser checks. The integration was reviewed independently.

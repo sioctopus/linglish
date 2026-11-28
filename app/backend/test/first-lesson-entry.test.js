@@ -323,6 +323,6 @@ for (const mobile of [false, true]) {
     assert.equal(requests.some(r => r.url.startsWith('/auth/')), false);
     const today = fs.readFileSync(todayPath, 'utf8');
     assert.match(today, /get\('starter'\) === '1'/);
-    assert.match(today, /if \(requested.*openStarterSentence\(\)/);
+    assert.match(today, /if \(starterEntryRequested.*openStarterSentence\(\)/);
   });
 }
