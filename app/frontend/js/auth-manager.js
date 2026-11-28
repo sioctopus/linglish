@@ -66,6 +66,8 @@
     let refreshInFlight = null;
     let refreshPersistent = true;
     let credentialRevision = 0;
+    let terminalFailure = null;
+    let authFailureHandler = null;
     const originalFetch = window.fetch ? window.fetch.bind(window) : null;
 
     const REFRESH_KEY = 'linglish_refresh_token';
@@ -259,8 +261,8 @@
         return '';
     }
 
-    function isSessionEndpoint(url) {
-        return /\/auth\/(login|register|guest|refresh|oauth\/session)(?:\?|$)/.test(url);
+    function isSessionEndpoint(pathname) {
+        return /\/auth\/(?:login|register|guest|refresh|oauth\/session)$/.test(pathname);
     }
 
     function requestAccess(input, init) {
@@ -294,6 +296,7 @@
 
     function startCredentialChange() {
         refreshInFlight = null;
+        terminalFailure = null;
         return ++credentialRevision;
     }
 
@@ -324,6 +327,10 @@
     }
 
     const AuthManager = {
+        setAuthFailureHandler: function (handler) {
+            authFailureHandler = typeof handler === 'function' ? handler : null;
+        },
+
         setToken: async function (token, remember) {
             if (!token) {
                 console.warn('[AuthManager] setToken: no token provided');
@@ -488,8 +495,10 @@
                 writeRefresh(data.refresh_token || refresh, remember);
                 return data.access_token;
             }
-            if (response.status === 401) {
+            const reason = terminalRefreshReason(response.status, data);
+            if (reason) {
                 clearLocalCredentials();
+                terminalFailure = { revision, reason };
                 return null;
             }
             return current || null;
@@ -499,23 +508,67 @@
         }
     }
 
-    function sameOriginRequest(input) {
+    function sameOriginPath(input) {
         const url = requestUrl(input);
-        if (input && !url) return false;
-        try { return new URL(url, window.location.href).origin === new URL(window.location.href).origin; }
-        catch (_) { return !url || (/^(?:\/(?!\/)|\.\.?\/)/.test(url) && !url.includes('\\')); }
+        if (input && !url) return null;
+        try {
+            const page = new URL(window.location.href);
+            const target = new URL(url, page);
+            return target.origin === page.origin ? target.pathname : null;
+        } catch (_) {
+            return /^(?:\/(?!\/)|\.\.?\/)/.test(url) && !url.includes('\\') ? url.split(/[?#]/)[0] : null;
+        }
+    }
+
+    function ignoresExpiryNotice(pathname) {
+        return /\/auth\/(?:login|register|guest|refresh|logout|password-reset|email-verification|oauth)(?:\/|$)/.test(pathname)
+            || pathname === '/track/event';
+    }
+
+    function isBanned(data) {
+        return String(data?.message || '').toUpperCase() === 'BANNED';
+    }
+
+    function terminalRefreshReason(status, data) {
+        if (status === 401) return 'expired';
+        if (status === 403 && isBanned(data)) return 'banned';
+        return null;
+    }
+
+    function ownsFailure(revision, owner) {
+        if (revision !== credentialRevision && revision !== terminalFailure?.revision) return false;
+        const current = readRawAccess() || readRefresh();
+        if (!current) return revision === terminalFailure?.revision || !owner;
+        return revision === credentialRevision && sameAccessSession(owner, current);
+    }
+
+    async function reportAuthFailure(response, pathname, revision, owner, sentAccess) {
+        if (!authFailureHandler || (response?.status !== 401 && response?.status !== 403)
+            || !ownsFailure(revision, owner)) return;
+        try {
+            if (response?.status === 403) {
+                const data = await response.clone().json();
+                if (isBanned(data) && ownsFailure(revision, owner)) {
+                    authFailureHandler('banned');
+                }
+            } else if (response?.status === 401 && !ignoresExpiryNotice(pathname) && (sentAccess || !owner)) {
+                authFailureHandler(terminalFailure?.revision === revision ? terminalFailure.reason : 'expired');
+            }
+        } catch (_) { }
     }
 
     if (originalFetch) {
         window.fetch = function (input, init) {
-            if (!sameOriginRequest(input)) return originalFetch(input, init);
+            const pathname = sameOriginPath(input);
+            if (pathname === null) return originalFetch(input, init);
             const revision = credentialRevision;
-            const url = requestUrl(input);
-            const issuesSession = isSessionEndpoint(url);
-            const signsOut = /\/auth\/logout(?:\?|$)/.test(url);
+            const issuesSession = isSessionEndpoint(pathname);
+            const signsOut = /\/auth\/logout$/.test(pathname);
             const sentAccess = !issuesSession && !signsOut ? requestAccess(input, init) : null;
+            const owner = sentAccess || (authFailureHandler ? readRawAccess() || readRefresh() : null);
             let retryInput = input;
-            try { if (sentAccess && typeof input?.clone === 'function') retryInput = input.clone(); } catch (_) {}
+            try { if (sentAccess && typeof input?.clone === 'function') retryInput = input.clone(); }
+            catch (_) { retryInput = null; }
 
             const nextInit = issuesSession || signsOut
                 ? Object.assign({}, init, {
@@ -527,19 +580,27 @@
                 })
                 : init;
             return originalFetch(input, nextInit).then(async function (response) {
-                if (revision !== credentialRevision) return response;
-                if (response?.ok && issuesSession) await captureIssuedSession(response, revision);
-                if (response?.status !== 401 || !sentAccess) {
+                if (revision !== credentialRevision) {
+                    await reportAuthFailure(response, pathname, revision, owner, sentAccess);
                     return response;
                 }
-                if (nextInit && nextInit.__linglishRetried) return response;
-                if (!sameAccessSession(sentAccess, readRawAccess() || readRefresh())) return response;
-                const renewed = await AuthManager.ensureSession({ force: true });
-                if (revision !== credentialRevision || !sameAccessSession(sentAccess, renewed)) return response;
-                const headers = new Headers((nextInit && nextInit.headers) || (input && input.headers) || undefined);
-                headers.set('Authorization', 'Bearer ' + renewed);
-                const retryInit = Object.assign({}, nextInit, { headers: headers, __linglishRetried: true });
-                return originalFetch(retryInput, retryInit);
+                if (response?.ok && issuesSession) await captureIssuedSession(response, revision);
+                const current = response?.status === 401 && sentAccess ? readRawAccess() : null;
+                if (response?.status === 401 && retryInput && sameAccessSession(sentAccess, current || readRefresh())) {
+                    const renewed = current !== sentAccess && current && !accessExpired(current)
+                        ? current : await AuthManager.ensureSession({ force: true });
+                    if (revision === credentialRevision && sameAccessSession(sentAccess, renewed)
+                        && sameAccessSession(sentAccess, readRawAccess() || readRefresh())
+                        && renewed !== sentAccess && !accessExpired(renewed)) {
+                        const headers = new Headers(init?.headers ?? input?.headers);
+                        headers.set('Authorization', 'Bearer ' + renewed);
+                        response = await originalFetch(retryInput, { ...init, headers });
+                    } else if (readRefresh()) {
+                        return response;
+                    }
+                }
+                await reportAuthFailure(response, pathname, revision, owner, sentAccess);
+                return response;
             });
         };
     }
@@ -556,8 +617,8 @@
             xhr.setRequestHeader('Content-Type', 'application/json');
             xhr.setRequestHeader('X-Linglish-Device', getDeviceId());
             xhr.send(JSON.stringify({ refresh_token: refresh, device_id: getDeviceId() }));
+            const data = xhr.status === 200 || xhr.status === 403 ? JSON.parse(xhr.responseText || '{}') : null;
             if (xhr.status === 200) {
-                const data = JSON.parse(xhr.responseText || '{}');
                 if (data && data.access_token) {
                     if (data.device_id) writeDeviceId(data.device_id);
                     writeRefresh(data.refresh_token || refresh, refreshPersistent);
@@ -565,7 +626,7 @@
                     return data.access_token;
                 }
             }
-            if (xhr.status === 401) {
+            if (terminalRefreshReason(xhr.status, data)) {
                 clearLocalCredentials();
                 return null;
             }

@@ -135,5 +135,6 @@ test('guest and expiry handlers load their credential owner first', () => {
     assert.equal(revisions.size, 1, handler);
     const source = fs.readFileSync(path.join(frontend, handler.slice(1)), 'utf8');
     assert.doesNotMatch(source, /['"](?:authToken|linglish_token|linglish_refresh_token)['"]/, handler);
+    assert.doesNotMatch(source, /(?:window\.)?fetch\s*[=(]|\bensureSession\b/, handler);
   }
 });

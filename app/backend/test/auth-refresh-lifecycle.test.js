@@ -7,6 +7,7 @@ const { readPage } = require('./helpers/page-source');
 
 const frontend = path.resolve(__dirname, '../../frontend');
 const source = fs.readFileSync(path.join(frontend, 'js/auth-manager.js'), 'utf8');
+const helperSource = fs.readFileSync(path.join(frontend, 'auth-helpers.js'), 'utf8');
 
 function storage(initial = {}) {
   const values = new Map(Object.entries(initial));
@@ -20,7 +21,7 @@ function harness(options = {}) {
   const session = storage(options.initialSession || {});
   const requests = [];
   const sandbox = {
-    Headers, Uint8Array, atob, Promise, URL,
+    Headers, Uint8Array, atob, Promise, URL, URLSearchParams,
     location: { href: 'https://linglish.example/today.html' },
     Date: class extends Date { static now() { return now; } },
     navigator: { cookieEnabled: Boolean(options.cookieStore) },
@@ -43,6 +44,152 @@ function harness(options = {}) {
     advance(ms) { now += ms; }, block() { blocked = true; }, initialToken: jwt(1_800_003_600),
   };
 }
+
+function installExpiryPresentation(h, options = {}) {
+  const alerts = [];
+  const timers = [];
+  Object.assign(h.sandbox, {
+    location: { href: 'https://linglish.example/today.html' + (options.search || ''), pathname: '/today.html', search: options.search || '' },
+    innerWidth: 1280,
+    alert: message => alerts.push(message),
+    setTimeout: action => timers.push(action),
+    GuestCheck: { isGuest: () => Boolean(options.guest) },
+  });
+  vm.runInContext(helperSource, h.context);
+  return { alerts, timers };
+}
+
+test('persistent unauthorized response renews and replays once with expiry presentation installed', async () => {
+  const h = harness({
+    initial: { authToken: jwt(1_800_003_600), linglish_refresh_token: 'initial-refresh' },
+    fetch: async url => url === '/auth/refresh'
+      ? new Response(JSON.stringify({ access_token: jwt(1_800_007_200), refresh_token: 'rotated-refresh' }))
+      : new Response(JSON.stringify({ message: 'TOKEN_EXPIRED' }), { status: 401 }),
+  });
+  const { alerts, timers } = installExpiryPresentation(h);
+  const response = await h.sandbox.fetch('/users/me', { headers: { Authorization: 'Bearer ' + h.initialToken } });
+  assert.equal(response.status, 401);
+  assert.deepEqual(await response.json(), { message: 'TOKEN_EXPIRED' });
+  assert.deepEqual(h.requests.map(r => r.url), ['/users/me', '/auth/refresh', '/users/me']);
+  assert.equal(alerts.length, 1);
+  assert.equal(timers.length, 1);
+  assert.equal(h.manager.getToken(), null);
+});
+
+test('a superseded unauthorized response stays readable without renewing or clearing the new login', async () => {
+  let release;
+  const response = new Promise(resolve => { release = resolve; });
+  const h = harness({
+    initial: { authToken: jwt(1_800_003_600), linglish_refresh_token: 'initial-refresh' },
+    fetch: () => response,
+  });
+  const { alerts } = installExpiryPresentation(h);
+  const fetching = h.sandbox.fetch('/users/me', { headers: { Authorization: 'Bearer ' + h.initialToken } });
+  const newer = jwt(1_800_009_000);
+  await h.manager.saveLogin({ access_token: newer, refresh_token: 'new-refresh' }, false);
+  release(new Response(JSON.stringify({ message: 'TOKEN_EXPIRED' }), { status: 401 }));
+  const failure = await fetching;
+  assert.equal(failure.status, 401);
+  assert.deepEqual(await failure.json(), { message: 'TOKEN_EXPIRED' });
+  assert.deepEqual(h.requests.map(r => r.url), ['/users/me']);
+  assert.equal(h.manager.getToken(), newer);
+  assert.deepEqual(alerts, []);
+});
+
+test('a valid renewal replays a Request body and custom headers without presenting an expiry', async () => {
+  const renewed = jwt(1_800_007_200);
+  const sent = [];
+  const h = harness({
+    initial: { authToken: jwt(1_800_003_600), linglish_refresh_token: 'initial-refresh' },
+    fetch: async (input, init) => {
+      if (input === '/auth/refresh') return new Response(JSON.stringify({ access_token: renewed, refresh_token: 'rotated' }));
+      const request = new Request(input, init);
+      const auth = request.headers.get('Authorization');
+      sent.push({ auth, body: await request.text(), requestId: request.headers.get('X-Request-Id') });
+      return new Response(JSON.stringify({ valid: auth === 'Bearer ' + renewed }), {
+        status: auth === 'Bearer ' + renewed ? 200 : 401,
+      });
+    },
+  });
+  const { alerts } = installExpiryPresentation(h);
+  const result = await h.sandbox.fetch(new Request('https://linglish.example/notes', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + h.initialToken, 'X-Request-Id': 'note-direct' }, body: '{"text":"sample"}',
+  }));
+  assert.deepEqual(await result.json(), { valid: true });
+  assert.deepEqual(sent, [h.initialToken, renewed].map(token => ({
+    auth: 'Bearer ' + token, body: '{"text":"sample"}', requestId: 'note-direct',
+  })));
+  assert.deepEqual(alerts, []);
+});
+
+test('terminal renewal failure presents expiry while a transient failure preserves the session', async () => {
+  for (const [status, message, notice] of [
+    [401, 'TOKEN_EXPIRED', '登录已过期，请重新登录'],
+    [403, 'BANNED', '账户已封禁，请联系管理员'],
+    [403, 'FORBIDDEN', null],
+    [503, 'UNAVAILABLE', null],
+  ]) {
+    const h = harness({
+      initial: { authToken: jwt(1_800_003_600), linglish_refresh_token: 'initial-refresh' },
+      fetch: async url => url === '/auth/refresh'
+        ? new Response(JSON.stringify({ message }), { status })
+        : new Response(JSON.stringify({ message: 'TOKEN_EXPIRED' }), { status: 401 }),
+    });
+    const { alerts } = installExpiryPresentation(h);
+    const failure = await h.sandbox.fetch('/users/me', { headers: { Authorization: 'Bearer ' + h.initialToken } });
+    assert.equal(failure.status, 401);
+    assert.deepEqual(h.requests.map(r => r.url), ['/users/me', '/auth/refresh']);
+    assert.deepEqual(alerts, notice ? [notice] : []);
+    assert.equal(h.manager.getToken(), notice ? null : h.initialToken);
+  }
+});
+
+test('expiry is still presented when proactive renewal ends before the protected response', async () => {
+  let releaseRefresh;
+  let releaseProtected;
+  const refreshing = new Promise(resolve => { releaseRefresh = resolve; });
+  const protectedResponse = new Promise(resolve => { releaseProtected = resolve; });
+  const h = harness({
+    initial: { authToken: jwt(1_800_003_600), linglish_refresh_token: 'initial-refresh' },
+    fetch: url => url === '/auth/refresh' ? refreshing : protectedResponse,
+  });
+  const { alerts } = installExpiryPresentation(h);
+  h.advance(3_700_000);
+  const old = h.manager.getToken();
+  const renewal = h.manager.ensureSession();
+  const request = h.sandbox.fetch('/users/me', { headers: { Authorization: 'Bearer ' + old } });
+  releaseRefresh(new Response('{}', { status: 401 }));
+  assert.equal(await renewal, null);
+  releaseProtected(new Response('{}', { status: 401 }));
+  assert.equal((await request).status, 401);
+  assert.deepEqual(h.requests.map(r => r.url), ['/auth/refresh', '/users/me']);
+  assert.equal(alerts.length, 1);
+});
+
+test('an uncredentialed 401 does not send the current credential or present expiry of a live account', async () => {
+  const h = harness({
+    initial: { authToken: jwt(1_800_003_600), linglish_refresh_token: 'initial-refresh' },
+    fetch: async () => new Response('{}', { status: 401 }),
+  });
+  const { alerts } = installExpiryPresentation(h);
+  assert.equal((await h.sandbox.fetch('/users/me')).status, 401);
+  assert.deepEqual(h.requests.map(r => r.url), ['/users/me']);
+  assert.equal(h.manager.getToken(), h.initialToken);
+  assert.deepEqual(alerts, []);
+});
+
+test('guest and shell preview pages do not present expiry after a rejected request', async () => {
+  for (const options of [{ guest: true }, { search: '?shell_preview=1' }]) {
+    const h = harness({
+      initial: { authToken: jwt(1_800_003_600) },
+      fetch: async () => new Response('{}', { status: 401 }),
+    });
+    const { alerts } = installExpiryPresentation(h, options);
+    await h.sandbox.fetch('/users/me', { headers: { Authorization: 'Bearer ' + h.initialToken } });
+    assert.equal(h.manager.getToken(), h.initialToken);
+    assert.deepEqual(alerts, []);
+  }
+});
 
 test('browser access reads retain tier and alias precedence while cleaning expired copies', async () => {
   const persisted = jwt(1_800_003_600);
@@ -361,9 +508,11 @@ for (const page of ['document-import.html', 'daily-speaking.html', 'exam-paper.h
 
 test('external API failures never refresh or receive account credentials', async () => {
   const h = harness({ initial: { authToken: jwt(1_800_003_600), linglish_refresh_token: 'initial-refresh' }, fetch: async () => ({ ok: false, status: 401 }) });
+  const { alerts } = installExpiryPresentation(h);
   await h.sandbox.fetch(new URL('https://outside.example/media'), { headers: { Authorization: 'Bearer unrelated-external-token' } });
   assert.equal(h.requests.length, 1);
   assert.equal(h.requests[0].init.headers.Authorization, 'Bearer unrelated-external-token');
+  assert.deepEqual(alerts, []);
 });
 
 test('an external login response cannot replace the Linglish refresh session', async () => {

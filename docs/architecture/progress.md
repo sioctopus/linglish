@@ -85,3 +85,9 @@ Guests moving to registration now clear credential tiers through the access mana
 A loopback Chromium check reproduced the retained guest cookies, then verified the mobile banner, direct legacy mobile link and desktop practice banner. The desktop branch now passes the desktop home's register parameter and opens its registration dialog. The test checks guest flags and both credential cookies are gone and no server logout request is sent. All 48 guest and expiry script or preload references were versioned. The backend suite passed 1,531 tests with 36 skipped. All 50 browser checks passed.
 
 The next session slice is to remove the duplicate global retry. In a local fixture where the protected endpoint consistently returned 401 and renewal succeeded, the two wrappers issued four renewals and four protected requests for one page call. Preserve the existing public login and guest exceptions, response body handling and page error presentation as this ownership moves.
+
+## Batch 13. Single browser request recovery
+
+AuthManager now owns same-origin renewal and replay, and the common helper handles page presentation. The persistent-401 fixture went from four renewals and four protected requests to one renewal and two protected requests. Valid replay preserves the original method, body and custom headers. Superseded requests and uncredentialed calls cannot receive a replacement credential. Explicit bans stop renewal. Temporary failures preserve the session.
+
+Independent review found the ordering where proactive renewal could fail before the protected response arrived. The corrected fixture verifies one expiry notice for the still-current terminal revision. The backend suite passed 1,534 tests with 36 skipped. All 50 browser checks passed. All 116 AuthManager and helper script or preload references use the new revision.

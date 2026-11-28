@@ -121,3 +121,15 @@ Guest registration removed only Web Storage aliases. A previous cookie-backed se
 The common expiry helper continues to clear locally after its existing status and renewal checks. It uses the credential owner with server and media revocation disabled and no longer exposes an unused alternate global API. The independently implemented retry in that helper remains a separate consolidation task.
 
 The desktop banner uses the desktop home's existing `auth=register` query parameter. The browser case verifies mobile and desktop banners and the direct mobile legacy marker with both access and renewal cookies. It checks the correct registration UI, expected guest flag cleanup and absence of a logout request. The asset gate verifies the guest and expiry script revisions and dependency order.
+
+## 013. AuthManager owns the browser's global request recovery
+
+**Status:** Implemented for the two formerly stacked authorization wrappers.
+
+With both wrappers installed, a persistent protected 401 generated four renewals and four protected requests. The second wrapper could also replay a request after the credential owner had rejected it as superseded.
+
+The manager now classifies and handles same-origin recovery once. It checks request ownership, uses a newer credential for the same session when available, or renews and replays with the original body and headers once. Requests that did not send a Bearer value keep their original authentication boundary. An ordinary uncredentialed 401 leaves a live account intact.
+
+The page helper receives an expiry or ban notification and owns its message, local clearance and login destination. The manager keeps the public credential-entry exemptions and recognizes explicit backend bans during renewal, including startup. Transient renewal failures keep the session and the caller's original response. A late response from the terminal revision may present the same failure if clearance still owns the browser state. Newer credentials prevent that presentation.
+
+The integrated tests reproduce the original request amplification before the change, then assert one renewal and one replay, intact response and request bodies, guest and preview exceptions, stale-session suppression and temporary service failures. The guard rejects additional fetch wrappers in the guest and expiry helpers.
