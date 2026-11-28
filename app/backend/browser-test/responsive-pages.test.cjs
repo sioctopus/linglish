@@ -217,3 +217,98 @@ test('first-run phone setup fits in a dismissible bottom sheet', { timeout: 1500
   await page.evaluate(() => closeOnboarding());
   assert.equal(await page.locator('#onboardingModal').isVisible(), false);
 });
+
+for (const [width, height] of [[360, 640], [1280, 800]]) {
+  test(`anonymous starter through existing-account recovery at ${width}px`, { timeout: 30000 }, async (t) => {
+    const mobile = width < 768;
+    const context = await browser.newContext({ viewport: { width, height } });
+    t.after(() => context.close());
+    await context.addInitScript((simulateDenial) => {
+      window.API_BASE = location.origin;
+      window.SpeechRecognition = undefined;
+      window.webkitSpeechRecognition = simulateDenial ? class {
+        start() { this.onerror({ error: 'not-allowed' }); this.onend(); }
+      } : undefined;
+    }, !mobile);
+    const events = [];
+    let registers = 0;
+    let releaseRequest;
+    const hold = new Promise(resolve => { releaseRequest = resolve; });
+    await context.route('**/*', async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== origin) return route.abort();
+      if (url.pathname === '/auth/login') {
+        const payload = Buffer.from(JSON.stringify({ userId: 7, exp: 4102444800 })).toString('base64url');
+        return route.fulfill({ json: { access_token: 'eyJhbGciOiJIUzI1NiJ9.' + payload + '.fixture', user: { id: 7 } } });
+      }
+      if (url.pathname === '/users/me') return route.fulfill({ json: { id: 7, level: 'beginner' } });
+      if (url.pathname === '/auth/register') {
+        registers++;
+        await hold;
+        return route.fulfill({ status: 409, json: { message: 'EMAIL_ALREADY_EXISTS' } });
+      }
+      if (['fetch', 'xhr'].includes(request.resourceType()) && !/\.(js|json|html)$/.test(url.pathname)) {
+        if (url.pathname === '/track/event') events.push(request.postDataJSON());
+        return route.fulfill({ json: { items: [] } });
+      }
+      return route.continue();
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(5000);
+    await page.goto(origin + '/landing.html');
+    const primary = page.locator('#btn-start');
+    const rect = await primary.boundingBox();
+    assert.ok(rect && rect.y >= 0 && rect.y + rect.height <= height);
+    await primary.click();
+    await page.waitForURL('**/today.html?*starter=1');
+    const self = page.locator('#starter-self');
+    for (let n = 1; n <= 3; n++) {
+      assert.match(await page.locator('#starter-count').innerText(), new RegExp(n + ' / 3'));
+      assert.ok((await page.locator('#starter-translation').innerText()).length);
+      if (!mobile) await page.locator('#starter-record').click();
+      await self.click();
+      if (n < 3) await page.locator('#starter-again').click();
+    }
+    assert.match(await page.locator('#starter-note').innerText(), /三句练完/);
+    assert.equal(await page.locator('#starter-again').innerText(), '再练两句');
+    await page.locator('#starter-account').click();
+    await page.waitForURL(mobile ? '**/mobile-auth.html?*' : '**/desktop-auth.html?*');
+    const destination = new URL(page.url()).searchParams.get('next');
+    assert.match(destination, /today\.html\?from=starter_continue&starter=1/);
+    // Switch from an initial login URL, as on the ordinary homepage login path.
+    const auth = new URL(page.url());
+    auth.searchParams.delete('mode');
+    await page.goto(auth.href);
+    await page.locator(mobile ? '#register-tab' : '#tab-register').click();
+    assert.equal(await page.locator('#login-account').isVisible(), false);
+    await page.locator('#register-account').fill('existing@example.invalid');
+    await page.locator('#register-username').fill('Learner');
+    await page.locator('#register-password').fill('fixture-password');
+    await page.locator(mobile ? '#register-confirm-password' : '#register-confirm').fill('fixture-password');
+    await page.locator('#agree-terms').check();
+    const submitted = page.waitForRequest(request => new URL(request.url()).pathname === '/auth/register');
+    await page.locator('#register-submit').click();
+    await submitted;
+    assert.equal(await page.locator('#register-submit').isDisabled(), true);
+    await page.locator(mobile ? '#register-form' : '#form-register').evaluate(form => form.requestSubmit());
+    releaseRequest();
+    await page.locator('#login-account').waitFor({ state: 'visible' });
+    assert.equal(registers, 1);
+    assert.equal(await page.locator('#login-account').inputValue(), 'existing@example.invalid');
+    assert.equal(await page.locator('#login-password').inputValue(), '');
+    assert.equal(await page.locator('#login-password').evaluate(el => el === document.activeElement), true);
+    assert.match(await page.locator('#login-note').innerText(), /已注册/);
+    assert.equal(new URL(page.url()).searchParams.get('next'), destination);
+    assert.deepEqual(events.filter(e => e.event_name === 'starter_sentence_practised').map(e => e.properties.sentence_number), [1, 2, 3]);
+    assert.ok(events.some(e => e.event_name === 'auth_submit_error' && e.properties.auth_mode === 'register'));
+    assert.equal(events.filter(e => e.event_name === 'starter_practice_view').length, 1);
+    await page.locator('#login-password').fill('fixture-password');
+    await page.locator('#login-submit').click();
+    await page.waitForURL('**/today.html?from=starter_continue&starter=1');
+    await page.waitForFunction(() => document.querySelector('#starter-count')?.textContent.includes('加练'));
+    assert.equal(await page.locator('#starter-count').innerText(), '加练 · 第 1 / 2 句');
+    assert.match(await page.locator('#starter-line').innerText(), /I will send the notes today/);
+    assert.equal(await page.locator('#starter-account').isVisible(), false);
+  });
+}

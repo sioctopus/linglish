@@ -532,6 +532,8 @@
       background: #e2e8f0;
     }
 
+    .auth-form[hidden] { display: none !important; }
+
     .form-intent {
       display: grid;
       grid-template-columns: 4px 1fr;
@@ -899,7 +901,7 @@
         </label>
         <a href="./reset-password.html?from=mobile_auth" class="forgot-link" data-i18n="auth.forgot_password">忘记密码？</a>
       </div>
-      <button type="submit" class="auth-btn" data-i18n="auth.login_submit">立即登录</button>
+      <button type="submit" class="auth-btn" id="login-submit" data-i18n="auth.login_submit">立即登录</button>
       <div class="form-note" id="login-note">登录后自动回到首页。</div>
       <div class="auth-divider">
         <span data-i18n="auth.or">或者</span>
@@ -908,7 +910,7 @@
     </form>
 
     <!-- Register Form -->
-    <form id="register-form" class="auth-form">
+    <form id="register-form" class="auth-form" hidden>
       <div class="form-group">
         <label class="form-label">邮箱或手机号</label>
         <input type="text" class="form-input" id="register-account" placeholder="请输入邮箱或手机号" required>
@@ -976,7 +978,7 @@
   </main>
 
   <!-- Toast Notification -->
-  <div id="toast" class="toast-notification"></div>
+  <div id="toast" role="status" class="toast-notification"></div>
 
   <!-- Extension Error Notice (hidden by default) -->
   <div id="extension-notice" style="display: none; position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #fff3cd; color: #856404; padding: 12px 20px; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.15); z-index: 10000; max-width: 90%; font-size: 13px; text-align: center;">
@@ -1131,10 +1133,29 @@
     const VISITOR_ID_KEY = 'linglish_visitor_id';
     const PENDING_PROFILE_SYNC_KEY = 'linglish_onboarding_pending_profile_sync';
 
+    let authPending = false;
+
+    function setAuthPending(pending) {
+      authPending = pending;
+      for (const control of [loginTab, registerTab, document.getElementById('login-submit'), document.getElementById('register-submit')]) {
+        control.disabled = pending;
+      }
+    }
+
+    window.addEventListener('pageshow', (event) => {
+      if (event.persisted) {
+        setAuthPending(false);
+        renderAuthContext(registerTab.classList.contains('active') ? 'register' : 'login');
+      }
+    });
+
     function setAuthTab(tab, options = {}) {
+      if (authPending) return;
       const isRegister = tab === 'register';
       loginTab.classList.toggle('active', !isRegister);
       registerTab.classList.toggle('active', isRegister);
+      loginForm.hidden = isRegister;
+      registerForm.hidden = !isRegister;
       loginForm.classList.toggle('active', !isRegister);
       registerForm.classList.toggle('active', isRegister);
       renderAuthContext(isRegister ? 'register' : 'login');
@@ -1247,7 +1268,7 @@
     function getAuthTrackingContext() {
       const params = new URLSearchParams(location.search || '');
       const rawNext = params.get('next') || '';
-      const authMode = (params.get('mode') || 'login').toLowerCase();
+      const authMode = registerTab.classList.contains('active') ? 'register' : 'login';
       let authNext = rawNext;
       let authSource = params.get('from') || authMode || 'auth';
       if (rawNext) {
@@ -1265,10 +1286,13 @@
     }
 
     function getDestinationMeta() {
-      const params = new URLSearchParams(location.search || '');
-      const authMode = (params.get('mode') || '').toLowerCase() === 'register' ? 'register' : 'login';
+      const authMode = registerTab.classList.contains('active') ? 'register' : 'login';
       const target = getSafeNext(getDefaultAuthNext(authMode));
       const normalized = target.toLowerCase();
+      if (new URL(target, location.href).pathname === '/today.html') {
+        return { target, label: '今日训练', badge: 'Next: Today', title: '回到今日训练',
+          copy: '完成后回到刚才的练习。', intentTitle: '继续今日训练', intentCopy: '在这台设备上接着练今天的句子。' };
+      }
       if (normalized.includes('pricing')) {
         return {
           target,
@@ -1326,6 +1350,12 @@
       }
       const registerSubmit = document.getElementById('register-submit');
       if (registerSubmit) registerSubmit.textContent = savingPlan ? '注册并保存计划' : '注册并生成计划';
+      if (new URL(destination.target, location.href).searchParams.get('from') === 'starter_continue') {
+        document.getElementById('form-intent-title').textContent = '继续刚才的英语练习';
+        document.getElementById('form-intent-copy').textContent = '完成后将回到这台设备上的下一句。';
+        if (registerNote) registerNote.textContent = '已有账号可以直接登录。';
+        if (registerSubmit) registerSubmit.textContent = '注册并继续练习';
+      }
     }
 
     async function postPublicAuthEvent(eventName, extra = {}) {
@@ -1368,6 +1398,7 @@
         const visitorId = getVisitorId();
         await fetch('/events', {
           method: 'POST',
+          keepalive: true,
           headers: {
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${token}`
@@ -1416,6 +1447,7 @@
     // Login Form Submit
     loginForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (authPending || !loginTab.classList.contains('active')) return;
 
       const account = document.getElementById('login-account').value.trim();
       const password = document.getElementById('login-password').value;
@@ -1428,8 +1460,10 @@
       } else {
         loginData.phone = account;
       }
+      setAuthPending(true);
       postPublicAuthEvent('auth_submit_attempt', { method: 'login', remember: rememberMe });
 
+      let signedIn = false;
       try {
         const response = await fetch('/auth/login', {
           method: 'POST',
@@ -1504,7 +1538,8 @@
           }
 
           showToast(tt('auth.toast_login_success'), 'success');
-          await postAuthSuccessEvent('login_success', { remember: rememberMe });
+          signedIn = true;
+          void postAuthSuccessEvent('login_success', { remember: rememberMe });
 
           // Redirect to explore page
           console.log('[Login] Redirecting after login in 500ms...');
@@ -1536,12 +1571,15 @@
         safeStorage.healthCheck();
         postPublicAuthEvent('auth_submit_error', { method: 'login', status: 'network', message: 'NETWORK_ERROR' });
         showToast(tt('auth.toast_network_error'), 'error');
+      } finally {
+        if (!signedIn) setAuthPending(false);
       }
     });
 
     // Register Form Submit
     registerForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (authPending || !registerTab.classList.contains('active')) return;
 
       const account = document.getElementById('register-account').value.trim();
       const username = document.getElementById('register-username').value;
@@ -1575,6 +1613,11 @@
         // For phone registration, generate a temporary email
         registerData.email = `phone_${account}@linglish.local`;
       }
+      setAuthPending(true);
+      const submit = document.getElementById('register-submit');
+      const idleLabel = submit.textContent;
+      submit.textContent = '正在注册…';
+      let leaving = false;
       postPublicAuthEvent('auth_submit_attempt', {
         method: 'register',
         level,
@@ -1618,7 +1661,8 @@
               ? '注册成功，邮箱已验证'
               : (data.email_verification?.delivery_configured ? '注册成功，验证邮件已发送' : tt('auth.toast_register_success'));
             showToast(verificationCopy, 'success');
-            await postAuthSuccessEvent('register_success', {
+            leaving = true;
+            void postAuthSuccessEvent('register_success', {
               level,
               daily_goal: onboardingProfile.daily_goal,
               primary_interest: onboardingProfile.interests?.[0] || null,
@@ -1631,21 +1675,35 @@
             return;
           }
 
-          showToast(tt('auth.toast_register_success'), 'success');
-
-          // Switch to login tab
-          setTimeout(() => {
-            loginTab.click();
-            document.getElementById('login-account').value = account;
-          }, 1000);
+          showToast('注册成功，请登录。', 'success');
+          setAuthPending(false);
+          setAuthTab('login');
+          document.getElementById('login-account').value = account;
         } else {
           postPublicAuthEvent('auth_submit_error', { method: 'register', status: response.status, message: data.message || 'REGISTER_FAILED' });
+          if (response.status === 409 && ['EMAIL_ALREADY_EXISTS', 'PHONE_ALREADY_EXISTS'].includes(data.message)) {
+            setAuthPending(false);
+            setAuthTab('login', { track: true });
+            document.getElementById('login-account').value = account;
+            const passwordField = document.getElementById('login-password');
+            passwordField.value = '';
+            passwordField.focus();
+            const hint = '这个账号已注册，请输入原密码登录。';
+            document.getElementById('login-note').textContent = hint;
+            showToast(hint, 'info');
+            return;
+          }
           showToast(data.message || tt('auth.toast_register_failed'), 'error');
         }
       } catch (error) {
         console.error('Register error:', error);
         postPublicAuthEvent('auth_submit_error', { method: 'register', status: 'network', message: 'NETWORK_ERROR' });
         showToast(tt('auth.toast_network_error'), 'error');
+      } finally {
+        if (!leaving) {
+          setAuthPending(false);
+          submit.textContent = idleLabel;
+        }
       }
     });
 

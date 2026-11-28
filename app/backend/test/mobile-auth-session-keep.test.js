@@ -74,6 +74,7 @@ async function signIn(action, { previousRefresh } = {}) {
   nodes.get(`${action}-password`).value = 'fixture-password';
   nodes.get('remember-me').checked = true;
   if (action === 'register') {
+    await nodes.get('register-tab').fire('click');
     nodes.get('register-confirm-password').value = 'fixture-password';
     nodes.get('agree-terms').checked = true;
   }

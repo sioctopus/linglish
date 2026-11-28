@@ -14,6 +14,14 @@
     'Let us talk again tomorrow.',
   ];
 
+  const TRANSLATIONS = [
+    '那场会议是我负责的。',
+    '客户提前到了。',
+    '我们可以先聊计划吗？',
+    '我今天会把会议记录发出去。',
+    '我们明天再聊吧。',
+  ];
+
   function dayKey(now) {
     const date = now instanceof Date ? now : new Date(now || Date.now());
     const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -46,6 +54,7 @@
     const record = read(storage, now);
     return {
       sentence: SENTENCES[record.index],
+      translation: TRANSLATIONS[record.index],
       index: record.index,
       spoken: record.spoken,
       total: SENTENCES.length,
