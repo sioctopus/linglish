@@ -75,6 +75,7 @@ const PUBLIC_TRACK_EVENT_NAMES = new Set([
   'starter_speech_attempt',
   'starter_speech_error',
   'starter_sentence_practised',
+  'starter_next_course_result',
   'first_lesson_entry_error',
   'first_lesson_ready',
   'first_lesson_playback_started',

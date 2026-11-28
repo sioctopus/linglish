@@ -309,6 +309,38 @@ test('the first speaking lesson plays its own audio without a browser voice', { 
   await page.locator('#starter-self').click();
   await page.locator('#starter-again').click();
   assert.match(await page.locator('#starter-count').innerText(), /3 \/ 3/);
+  const course = page.getByRole('link', { name: '练基础表达' });
+  assert.equal(await course.isVisible(), false);
+  await page.locator('#starter-self').click();
+  await course.waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#starter-account').isVisible(), true);
+  const accountCookie = 'eyJhbGciOiJub25lIn0.' + Buffer.from(JSON.stringify({
+    sub: 9, sid: 'later-starter-account', exp: 4102444800,
+  })).toString('base64url') + '.fixture';
+  await context.addCookies([{ name: 'authToken', value: accountCookie, url: origin, httpOnly: true }]);
+  const launched = page.waitForRequest(request => request.method() === 'POST' &&
+    request.postDataJSON()?.properties?.name === 'starter_next_course');
+  const ready = page.waitForRequest(request => request.method() === 'POST' &&
+    request.postDataJSON()?.event_name === 'starter_next_course_result');
+  const navigation = page.waitForRequest(request => request.isNavigationRequest() &&
+    new URL(request.url()).pathname === '/daily-speaking.html');
+  const courseEvents = Promise.all([launched, ready, navigation]);
+  courseEvents.catch(() => {});
+  await course.click();
+  await page.waitForFunction(() => document.querySelector('#status').textContent.includes('864'));
+  assert.equal(await page.locator('#pack-select').inputValue(), 'core');
+  const [clickRequest, resultRequest, journey] = await courseEvents;
+  assert.match(await journey.headerValue('cookie') || '', /authToken=/);
+  assert.equal(await clickRequest.headerValue('cookie'), null);
+  assert.equal(await resultRequest.headerValue('cookie'), null);
+  const click = clickRequest.postDataJSON();
+  const resultEvent = resultRequest.postDataJSON();
+  const courseUrl = new URL(journey.url());
+  assert.equal(courseUrl.searchParams.get('pack'), 'core');
+  assert.equal(courseUrl.searchParams.get('from'), 'starter_next');
+  assert.equal(resultEvent.properties.outcome, 'ready');
+  assert.ok(click.visitor_id);
+  assert.equal(resultEvent.visitor_id, click.visitor_id);
 });
 
 for (const [width, height] of [[360, 640], [1280, 800]]) {
@@ -416,12 +448,19 @@ for (const [width, height] of [[360, 640], [1280, 800]]) {
         }
         else assert.equal(await self.isEnabled(), true);
       }
-      await self.click();
+      if (n === 3) {
+        await self.press('Enter');
+        assert.equal(await page.locator('#starter-next-course').evaluate(el => el === document.activeElement), true);
+      } else {
+        await self.click();
+      }
       if (!mobile && n === 2) assert.equal(await page.evaluate(() => window.fixtureRecognitionAborted), true);
       if (n < 3) await page.locator('#starter-again').click();
     }
     assert.match(await page.locator('#starter-note').innerText(), /三句练完/);
     assert.equal(await page.locator('#starter-again').innerText(), '再练两句');
+    assert.equal(await page.locator('#starter-next-course').isVisible(), true);
+    await page.screenshot({ path: path.join(output, `starter-next-course-${width}.png`) });
     await page.locator('#starter-account').click();
     await page.waitForURL(mobile ? '**/mobile-auth.html?*' : '**/desktop-auth.html?*');
     const destination = new URL(page.url()).searchParams.get('next');
@@ -500,6 +539,25 @@ for (const [width, height] of [[360, 640], [1280, 800]]) {
     } finally {
       releaseProfile();
     }
+    await page.getByRole('link', { name: '免费 会员', exact: true }).waitFor();
+    assert.equal(await page.locator('#starter-account').isVisible(), false);
+    const nextCourse = page.locator('#starter-next-course');
+    assert.equal(await nextCourse.isVisible(), true);
+    await page.locator('#starter-self').click();
+    await page.locator('#starter-again').click();
+    await page.locator('#starter-self').click();
+    assert.equal(await page.locator('#starter-again').isVisible(), false);
+    assert.equal(await nextCourse.isVisible(), true);
+    await page.reload();
+    await page.waitForFunction(() => document.querySelector('#starter-count')?.textContent === '今日练习完成');
+    assert.equal(await nextCourse.isVisible(), true);
+    await page.route('**/data/core-850.js*', route => route.abort());
+    const failed = page.waitForRequest(request => request.method() === 'POST' &&
+      request.postDataJSON()?.event_name === 'starter_next_course_result');
+    failed.catch(() => {});
+    await nextCourse.click();
+    assert.equal((await failed).postDataJSON().properties.outcome, 'unavailable');
+    assert.match(await page.locator('#status').textContent(), /基础表达没有加载成功/);
   });
 }
 

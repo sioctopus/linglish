@@ -2194,6 +2194,7 @@
   </style>
   <link rel="stylesheet" href="./styles/compact-nav.css?v=2026110301">
   <script src="./js/auth-manager.js?v=2026112715"></script>
+  <script src="./js/visitor-context.js?v=1"></script>
   <script src="./js/nav-back.js?v=1"></script>
 </head>
 <body>
@@ -7857,7 +7858,7 @@
           : null;
         const scene = hasExplicitPos ? (sceneParam || 0) : (Number(saved && saved.sceneIndex) || 0);
         const line = hasExplicitPos ? (lineParam || 0) : (Number(saved && saved.lineIndex) || 0);
-        await switchPack(packParam, {
+        const opening = switchPack(packParam, {
           scene,
           line,
           force: true,
@@ -7866,6 +7867,21 @@
             ? `继续学习「${packLabel(packParam)}」· ${saved.place || ''}。`
             : '',
         });
+        const openingRun = packSwitchRun;
+        const opened = await opening;
+        const fromStarter = packParam === 'core' && params.get('from') === 'starter_next';
+        if (fromStarter && openingRun === packSwitchRun && window.LinglishVisitor) {
+          fetch('/track/event', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'omit',
+            body: JSON.stringify(window.LinglishVisitor.decorateEvent({
+              event_name: 'starter_next_course_result',
+              properties: { outcome: opened ? 'ready' : 'unavailable' },
+            })),
+            keepalive: true,
+          }).catch(() => {});
+        }
         return;
       }
 

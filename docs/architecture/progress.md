@@ -189,3 +189,11 @@ Linked the original public modules in a local VM and confirmed a missing export.
 The old URL now opens the active controller using the shared device classification or a desktop-only query. It retains the original query and fragment. Removed 11 JavaScript modules and four stylesheets. The independent review confirmed the compatibility page and active static script return 200 while the deleted assets return 404.
 
 All four bookmark regressions passed, including the mobile share path rendering the replay controls from a fixture. The backend suite passed 1,581 tests with 36 skips, and all 77 browser checks passed. The retired adapter's isolated test was removed. The shared media client's external URL and legacy-token tests still run.
+
+## Upstream integration. Starter continuation into the core course
+
+Integrated public main at `a5ec0b9` (PR 15). Kept the current AuthManager asset and the Today page's account owner when resolving the two conflicts. The first three starter lines still unlock the existing core course. Both login layouts return to the optional fourth line. The opening course request reports the rendered course outcome through the shared visitor context.
+
+Independent review identified optional server cookie authentication on the visitor tracking route. A Chromium fixture added an HttpOnly account cookie after the starter opened. The original public request carried it. Visitor events now omit credentials, and Today stops emitting events from an old account-owned page if it loses that session. The final browser journey verifies that ordinary navigation carries the cookie, both events omit it, and their visitor IDs match.
+
+All 1,581 backend tests and 77 browser checks passed, with 36 backend skips. The next catalogue trace reproduced a desktop selection failing to unwrap the backend's video-detail envelope when the selected video is absent from the list.
