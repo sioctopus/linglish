@@ -102,7 +102,8 @@ test('logout and account-switch paths clear the media cookie through the shared 
   assert.match(mobileManager, /logout\(\)[\s\S]*?window\.AuthManager\?\.clearToken\(/);
 
   const authManager = read('frontend/js/auth-manager.js');
-  assert.match(authManager, /setToken[\s\S]*?clearMediaSession/);
+  assert.match(authManager, /async function installAccess[\s\S]*?clearMediaSession/);
+  assert.match(authManager, /setToken:[\s\S]*?installAccess\(/);
   assert.match(authManager, /clearToken[\s\S]*?clearMediaSession/);
 
   const appMain = read('frontend/js/app/main.js');

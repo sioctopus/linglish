@@ -71,3 +71,9 @@ Vocabulary Power detail and review and the reader voice-coach word card now use 
 The independent review identified a normalization issue for stored words with non-ASCII characters. The fixed browser case keeps `café` intact, exercises a failed manual translation, then retries successfully. It also checks that error messages are displayed as text. Mobile translation uses the shared feedback timing. The asset gate verifies each dictionary script and the worker install list use the same revision.
 
 The backend suite passed 1,522 tests with 36 skipped, and all 49 browser checks passed. The review also verified delayed polling results are ignored after stop and that the coach's timeout aborts the request. Direct reader lookups, polling and cache lifecycles remain mapped in the task pool. Guest-to-account credential clearing and expiry handling are separate boundaries to audit next.
+
+## Batch 11. Pending browser session changes
+
+The credential owner now invalidates in-flight work when clearance or replacement starts. Held refresh successes and failures no longer update a superseded session, and a pending media teardown cannot restore a cleared page credential. The managed retry matches both the sent credential's account and its server session before and after renewal. Implicit capture awaits the issued body before legacy consumers install access and discards results after a page-local change.
+
+Regression tests cover delayed success, delayed 401, replacement from the same or another tab, legacy capture and an old protected request. The independent review confirmed stable server session IDs through refresh and identified the cross-tab retry boundary. All 89 script and preload references use the new AuthManager revision. The backend suite passed 1,530 tests with 36 skipped. All 49 browser checks passed. Cross-tab login and media-install coordination and the additional page response wrapper remain in the task pool.

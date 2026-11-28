@@ -166,6 +166,145 @@ test('a failed refresh releases its promise and a later check can retry', async 
   assert.equal(attempts, 2);
 });
 
+test('clearing the browser session detaches renewal and ignores its eventual success', async () => {
+  let release;
+  const response = new Promise(resolve => { release = resolve; });
+  const h = harness({
+    initial: { authToken: jwt(1_800_003_600), linglish_refresh_token: 'initial-refresh' },
+    fetch: () => response,
+  });
+  const refreshing = h.manager.ensureSession({ force: true });
+  await h.manager.clearToken({ skipRevoke: true, skipMediaSession: true });
+  const nextCheck = h.manager.ensureSession({ force: true });
+  assert.notEqual(nextCheck, refreshing);
+  assert.equal(await nextCheck, null);
+  release({ ok: true, status: 200, json: async () => ({ access_token: jwt(1_800_007_200), refresh_token: 'late-refresh' }) });
+  assert.equal(await refreshing, null);
+  assert.equal(h.manager.getToken(), null);
+  assert.equal(h.local.getItem('linglish_refresh_token'), null);
+});
+
+test('an old renewal failure cannot clear an explicitly replaced session', async () => {
+  let release;
+  const response = new Promise(resolve => { release = resolve; });
+  const h = harness({
+    initial: { authToken: jwt(1_800_003_600), linglish_refresh_token: 'old-refresh' },
+    fetch: (_url, init) => JSON.parse(init.body).refresh_token === 'old-refresh'
+      ? response
+      : { ok: true, status: 200, json: async () => ({ access_token: jwt(1_800_009_000), refresh_token: 'new-rotation' }) },
+  });
+  const refreshing = h.manager.ensureSession({ force: true });
+  await h.manager.saveLogin({ access_token: jwt(1_800_006_000), refresh_token: 'new-refresh' }, false);
+  const newRenewal = h.manager.ensureSession({ force: true });
+  assert.notEqual(newRenewal, refreshing);
+  assert.equal(await newRenewal, jwt(1_800_009_000));
+  release({ ok: false, status: 401, json: async () => ({ message: 'TOKEN_EXPIRED' }) });
+  assert.equal(await refreshing, null);
+  assert.equal(h.manager.getToken(), jwt(1_800_009_000));
+  assert.equal(h.session.getItem('linglish_refresh_token'), 'new-rotation');
+});
+
+test('a credential install waiting for media cleanup cannot restore a cleared session', async () => {
+  let releaseMedia;
+  const h = harness({ initial: { authToken: jwt(1_800_003_600) } });
+  h.sandbox.LinglishMediaSession = { clear: () => new Promise(resolve => { releaseMedia = resolve; }) };
+  const secondAccount = 'eyJhbGciOiJub25lIn0.' + Buffer.from(JSON.stringify({ sub: 8, exp: 1_800_003_600 })).toString('base64url') + '.fixture';
+  const installing = h.manager.setToken(secondAccount, true);
+  assert.equal(typeof releaseMedia, 'function');
+  await h.manager.clearToken({ skipRevoke: true, skipMediaSession: true });
+  releaseMedia();
+  assert.equal(await installing, false);
+  assert.equal(h.manager.getToken(), null);
+});
+
+test('a late credential-issuance body does not restore refresh storage after clearance', async () => {
+  let releaseBody;
+  let beginCapture;
+  const body = new Promise(resolve => { releaseBody = resolve; });
+  const capturing = new Promise(resolve => { beginCapture = resolve; });
+  const h = harness({
+    fetch: async () => ({
+      ok: true, status: 200,
+      clone: () => ({ json: () => { beginCapture(); return body; } }),
+    }),
+  });
+  const login = h.sandbox.fetch('/auth/login', { method: 'POST' });
+  await capturing;
+  await h.manager.clearToken({ skipRevoke: true, skipMediaSession: true });
+  releaseBody({ access_token: jwt(1_800_003_600), refresh_token: 'late-login-refresh' });
+  await login;
+  assert.equal(h.manager.getToken(), null);
+  assert.equal(h.local.getItem('linglish_refresh_token'), null);
+});
+
+test('a refresh response cannot clear replacement credentials written in another tab', async () => {
+  let release;
+  const response = new Promise(resolve => { release = resolve; });
+  const h = harness({
+    initial: { authToken: jwt(1_800_003_600), linglish_refresh_token: 'old-refresh' },
+    fetch: () => response,
+  });
+  const refreshing = h.manager.ensureSession({ force: true });
+  h.local.setItem('authToken', jwt(1_800_009_000));
+  h.local.setItem('linglish_refresh_token', 'other-tab-refresh');
+  release({ ok: false, status: 401, json: async () => ({ message: 'TOKEN_EXPIRED' }) });
+  assert.equal(await refreshing, null);
+  assert.equal(h.manager.getToken(), jwt(1_800_009_000));
+  assert.equal(h.local.getItem('linglish_refresh_token'), 'other-tab-refresh');
+});
+
+test('a protected response from the previous session is not retried after replacement', async () => {
+  let release;
+  const response = new Promise(resolve => { release = resolve; });
+  const h = harness({
+    initial: { authToken: jwt(1_800_003_600), linglish_refresh_token: 'old-refresh' },
+    fetch: () => response,
+  });
+  const request = h.sandbox.fetch('/articles', { headers: { Authorization: 'Bearer ' + h.initialToken } });
+  await h.manager.saveLogin({ access_token: jwt(1_800_009_000), refresh_token: 'new-refresh' }, false);
+  release({ status: 401 });
+  assert.equal((await request).status, 401);
+  assert.deepEqual(h.requests.map(entry => entry.url), ['/articles']);
+});
+
+test('a protected response is not retried across subjects when a different tab signs in', async () => {
+  let release;
+  const response = new Promise(resolve => { release = resolve; });
+  const h = harness({
+    initial: { authToken: jwt(1_800_003_600), linglish_refresh_token: 'old-refresh' },
+    fetch: () => response,
+  });
+  const request = h.sandbox.fetch('/articles', { headers: { Authorization: 'Bearer ' + h.initialToken } });
+  const otherAccount = 'eyJhbGciOiJub25lIn0.' + Buffer.from(JSON.stringify({ sub: 8, exp: 1_800_009_000 })).toString('base64url') + '.fixture';
+  h.local.setItem('authToken', otherAccount);
+  h.local.setItem('linglish_refresh_token', 'other-tab-refresh');
+  release({ status: 401 });
+  assert.equal((await request).status, 401);
+  assert.deepEqual(h.requests.map(entry => entry.url), ['/articles']);
+  assert.equal(h.manager.getToken(), otherAccount);
+});
+
+test('legacy access-only consumers receive the issued refresh metadata before installing access', async () => {
+  let releaseBody;
+  let beginCapture;
+  const body = new Promise(resolve => { releaseBody = resolve; });
+  const capturing = new Promise(resolve => { beginCapture = resolve; });
+  const data = { access_token: jwt(1_800_003_600), refresh_token: 'issued-refresh' };
+  const h = harness({
+    fetch: async () => ({
+      ok: true, status: 200, json: async () => data,
+      clone: () => ({ json: () => { beginCapture(); return body; } }),
+    }),
+  });
+  const installed = h.sandbox.fetch('/auth/login', { method: 'POST' })
+    .then(response => response.json()).then(result => h.manager.setToken(result.access_token, true));
+  await capturing;
+  releaseBody(data);
+  assert.equal(await installed, true);
+  assert.equal(h.local.getItem('linglish_refresh_token'), 'issued-refresh');
+  assert.equal(h.manager.getToken(), data.access_token);
+});
+
 test('authenticated page requests refresh a 401 once and retry with the rotated credential', async () => {
   let requests = 0;
   const h = harness({

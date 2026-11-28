@@ -65,6 +65,7 @@
     let mediaClearPromise = null;
     let refreshInFlight = null;
     let refreshPersistent = true;
+    let credentialRevision = 0;
     const originalFetch = window.fetch ? window.fetch.bind(window) : null;
 
     const REFRESH_KEY = 'linglish_refresh_token';
@@ -262,24 +263,42 @@
         return /\/auth\/(login|register|guest|refresh|oauth\/session)(?:\?|$)/.test(url);
     }
 
-    function headerHasAuth(headers) {
-        if (!headers) return false;
-        if (typeof headers.get === 'function') {
-            return Boolean(headers.get('Authorization') || headers.get('authorization'));
+    function requestAccess(input, init) {
+        try {
+            const headers = new Headers(init?.headers ?? input?.headers);
+            const auth = headers.get('Authorization') || '';
+            return auth.match(/^Bearer\s+(\S+)$/i)?.[1] || null;
+        } catch (_) {
+            return null;
         }
-        return Boolean(headers.Authorization || headers.authorization);
     }
 
-    function captureIssuedSession(response) {
+    function sameAccessSession(sent, current) {
+        if (!sent || !current) return false;
+        if (sent === current) return true;
+        const before = decodeJwtPayload(sent);
+        const after = decodeJwtPayload(current);
+        return before?.sub != null && after?.sub != null
+            && String(before.sub) === String(after.sub) && before.sid === after.sid;
+    }
+
+    async function captureIssuedSession(response, revision) {
         if (!response || typeof response.clone !== 'function') return;
-        response.clone().json().then(function (data) {
-            if (!data || typeof data !== 'object') return;
+        try {
+            const data = await response.clone().json();
+            if (revision !== credentialRevision || !data || typeof data !== 'object') return;
             if (data.device_id) writeDeviceId(data.device_id);
             if (data.refresh_token) writeRefresh(data.refresh_token, true);
-        }).catch(function () { });
+        } catch (_) { }
+    }
+
+    function startCredentialChange() {
+        refreshInFlight = null;
+        return ++credentialRevision;
     }
 
     function clearLocalCredentials() {
+        startCredentialChange();
         clearStoredTokens();
         clearRefresh();
         try { localStorage.removeItem('linglish_stage_type_scale'); } catch (_) { }
@@ -288,6 +307,22 @@
 
     console.log(`[AuthManager] Storage Status: LS=${useLocalStorage}, SS=${useSessionStorage}, Cookies=${useCookies}`);
 
+    async function installAccess(token, remember, revision) {
+        const previousToken = readRawAccess();
+        if (previousToken && previousToken !== token) {
+            const previousSub = tokenSubject(previousToken);
+            const nextSub = tokenSubject(token);
+            clearStoredTokens();
+            if (previousSub && nextSub && previousSub !== nextSub) {
+                await clearMediaSession();
+            }
+        } else if (mediaClearPromise) {
+            await mediaClearPromise;
+        }
+
+        return revision === credentialRevision && persistAccess(token, remember);
+    }
+
     const AuthManager = {
         setToken: async function (token, remember) {
             if (!token) {
@@ -295,28 +330,17 @@
                 return false;
             }
 
-            const previousToken = readRawAccess();
-            if (previousToken && previousToken !== token) {
-                const previousSub = tokenSubject(previousToken);
-                const nextSub = tokenSubject(token);
-                clearStoredTokens();
-                if (previousSub && nextSub && previousSub !== nextSub) {
-                    await clearMediaSession();
-                }
-            } else if (mediaClearPromise) {
-                await mediaClearPromise;
-            }
-
-            return persistAccess(token, remember);
+            return installAccess(token, remember, startCredentialChange());
         },
 
         saveLogin: async function (payload, remember) {
             const data = payload || {};
+            const revision = startCredentialChange();
             if (data.device_id) writeDeviceId(data.device_id);
             if (data.refresh_token) writeRefresh(data.refresh_token, remember !== false);
             const token = data.access_token || data.token || data.accessToken;
             if (!token) return false;
-            return this.setToken(token, remember !== false);
+            return installAccess(token, remember !== false, revision);
         },
 
         getToken: function () {
@@ -438,6 +462,9 @@
     async function refreshAccess(options) {
         const refresh = readRefresh();
         const current = readRawAccess();
+        const remember = refreshPersistent;
+        const revision = credentialRevision;
+        const ownsResult = () => revision === credentialRevision && readRefresh() === refresh && readRawAccess() === current;
         const force = Boolean(options && options.force);
         if (!refresh || !originalFetch) {
             return current && !accessExpired(current) ? current : null;
@@ -454,10 +481,11 @@
                 body: JSON.stringify({ refresh_token: refresh, device_id: getDeviceId() }),
             });
             const data = await response.json().catch(function () { return {}; });
+            if (!ownsResult()) return null;
             if (response.ok && data && data.access_token) {
+                if (!await installAccess(data.access_token, remember, revision) || revision !== credentialRevision) return null;
                 if (data.device_id) writeDeviceId(data.device_id);
-                writeRefresh(data.refresh_token || refresh, refreshPersistent);
-                await AuthManager.setToken(data.access_token, refreshPersistent);
+                writeRefresh(data.refresh_token || refresh, remember);
                 return data.access_token;
             }
             if (response.status === 401) {
@@ -467,7 +495,7 @@
             return current || null;
         } catch (err) {
             console.warn('[AuthManager] Session refresh skipped:', err && err.message ? err.message : err);
-            return current || null;
+            return ownsResult() ? current : null;
         }
     }
 
@@ -481,11 +509,15 @@
     if (originalFetch) {
         window.fetch = function (input, init) {
             if (!sameOriginRequest(input)) return originalFetch(input, init);
-            let retryInput = input;
-            try { if (input && typeof input.clone === 'function') retryInput = input.clone(); } catch (_) {}
-
+            const revision = credentialRevision;
             const url = requestUrl(input);
-            const nextInit = isSessionEndpoint(url) || /\/auth\/logout(?:\?|$)/.test(url)
+            const issuesSession = isSessionEndpoint(url);
+            const signsOut = /\/auth\/logout(?:\?|$)/.test(url);
+            const sentAccess = !issuesSession && !signsOut ? requestAccess(input, init) : null;
+            let retryInput = input;
+            try { if (sentAccess && typeof input?.clone === 'function') retryInput = input.clone(); } catch (_) {}
+
+            const nextInit = issuesSession || signsOut
                 ? Object.assign({}, init, {
                     headers: (function () {
                         const headers = new Headers((init && init.headers) || (input && input.headers) || undefined);
@@ -494,22 +526,20 @@
                     })()
                 })
                 : init;
-            return originalFetch(input, nextInit).then(function (response) {
-                if (response && response.ok && isSessionEndpoint(url)) captureIssuedSession(response);
-                if (!response || response.status !== 401 || isSessionEndpoint(url) || /\/auth\/logout(?:\?|$)/.test(url)) {
+            return originalFetch(input, nextInit).then(async function (response) {
+                if (revision !== credentialRevision) return response;
+                if (response?.ok && issuesSession) await captureIssuedSession(response, revision);
+                if (response?.status !== 401 || !sentAccess) {
                     return response;
                 }
                 if (nextInit && nextInit.__linglishRetried) return response;
-                if (!headerHasAuth(nextInit && nextInit.headers) && !headerHasAuth(init && init.headers) && !headerHasAuth(input && input.headers)) {
-                    return response;
-                }
-                return AuthManager.ensureSession({ force: true }).then(function (renewed) {
-                    if (!renewed) return response;
-                    const headers = new Headers((nextInit && nextInit.headers) || (init && init.headers) || (input && input.headers) || undefined);
-                    headers.set('Authorization', 'Bearer ' + renewed);
-                    const retryInit = Object.assign({}, nextInit || init, { headers: headers, __linglishRetried: true });
-                    return originalFetch(retryInput, retryInit);
-                });
+                if (!sameAccessSession(sentAccess, readRawAccess() || readRefresh())) return response;
+                const renewed = await AuthManager.ensureSession({ force: true });
+                if (revision !== credentialRevision || !sameAccessSession(sentAccess, renewed)) return response;
+                const headers = new Headers((nextInit && nextInit.headers) || (input && input.headers) || undefined);
+                headers.set('Authorization', 'Bearer ' + renewed);
+                const retryInit = Object.assign({}, nextInit, { headers: headers, __linglishRetried: true });
+                return originalFetch(retryInput, retryInit);
             });
         };
     }

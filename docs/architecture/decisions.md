@@ -101,3 +101,13 @@ The shared dictionary client and older utility had different credential fallback
 `shared/dictionary-lookup.js` now owns the shared entry read, including the entry and word gloss response, and the manual definition-translation request and control. It gets credentials from `AuthManager` and keeps anonymous lookup. Vocabulary Power supplies its configured API base. Saved vocabulary preserves its lookup key, including non-ASCII suffixes. Subtitle word taps retain text cleanup. The voice coach keeps its 2.5-second deadline and cancels the lookup on timeout. The active review poll still uses its existing timing with a shared entry request.
 
 The old utility, a dead vocabulary detail poll and duplicate translation controls were removed. The service worker now preloads the shared client at the same revision as the HTML pages. Translation request errors are shown as text. Tests verify the localized saved word `café` through lookup, failed translation and retry, including the exact route key and credential.
+
+## 011. Browser session changes invalidate pending credential work
+
+**Status:** Implemented in `AuthManager`.
+
+One refresh promise deduplicated concurrent requests but survived sign-out or replacement. An older successful refresh could restore the previous session. An old 401 could remove the new credentials. A delayed media teardown or implicit login-response capture could also write after clearance.
+
+Each explicit session change advances a page-local revision and detaches pending refresh. Access changes share one installer so refresh can finish within its existing revision. Refresh results also compare the credential storage observed at request time. The managed request retry checks the sent Bearer subject and session ID before renewal and before replay. Implicit capture checks its page revision and completes before exposing the auth response to legacy access-only callers. Startup refresh still runs synchronously.
+
+This provides same-page ordering for capture and pending media installs. Cross-tab changes are checked by the managed renewals and retries. It does not coordinate every browser write across tabs. The separate page-level response wrapper and some UI handlers still own their recovery policy. Tests exercise delayed responses, storage replacement, media cleanup and legacy metadata capture.
