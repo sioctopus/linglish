@@ -71,6 +71,7 @@ const PUBLIC_TRACK_EVENT_NAMES = new Set([
   'first_lesson_starter_ready',
   'starter_practice_view',
   'starter_audio_request',
+  'starter_audio_result',
   'starter_speech_attempt',
   'starter_speech_error',
   'starter_sentence_practised',

@@ -151,3 +151,9 @@ The survey snapshots the chosen level, goal and minutes before requesting a prof
 An independent review identified the lost-owner and authenticated beacon paths. Chromium reproduced both and checks the corrected paths, including a deliberate retry from the replacement account and matching server, browser and tracking preferences. The source gate verifies manager load order and rules out raw credential aliases on all three pages. The backend suite passed 1,568 tests with 36 skips. All 61 browser checks passed.
 
 The browser-wide pending profile flag still affects both Today layouts and the auth forms. Its current-account association and conditional cleanup require a separate storage and caller migration.
+
+## Upstream integration. Starter pronunciation and fallback
+
+Merged public main at 91b09be (PR 14). Kept the managed access, guest transition, and first-lesson entry revisions. The integrated funnel checks the visitor and campaign through the router, landing, starter and auth, as well as Ava playback and the explicit system speech fallback. Today keeps its account-owned requests and analytics.
+
+The independent review verified both browser asset references and the combined funnel. The backend suite passed 1,568 tests with 36 skips. All 62 browser checks passed.
