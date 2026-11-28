@@ -20,7 +20,9 @@
     const CookieStore = {
         getItem: function (sKey) {
             if (!sKey) { return null; }
-            return decodeURIComponent(document.cookie.replace(new RegExp("(?:(?:^|.*;)\\s*" + encodeURIComponent(sKey).replace(/[\-\.\+\*]/g, "\\$&") + "\\s*\\=\\s*([^;]*).*$)|^.*$"), "$1")) || null;
+            try {
+                return decodeURIComponent(document.cookie.replace(new RegExp("(?:(?:^|.*;)\\s*" + encodeURIComponent(sKey).replace(/[\-\.\+\*]/g, "\\$&") + "\\s*\\=\\s*([^;]*).*$)|^.*$"), "$1")) || null;
+            } catch (_) { return null; }
         },
         setItem: function (sKey, sValue, vEnd, sPath, sDomain, bSecure) {
             if (!sKey || /^(?:expires|max\-age|path|domain|secure)$/i.test(sKey)) { return false; }
@@ -38,17 +40,23 @@
                         break;
                 }
             }
-            document.cookie = encodeURIComponent(sKey) + "=" + encodeURIComponent(sValue) + sExpires + (sDomain ? "; domain=" + sDomain : "") + (sPath ? "; path=" + sPath : "; path=/") + (bSecure ? "; secure" : "");
-            return true;
+            try {
+                document.cookie = encodeURIComponent(sKey) + "=" + encodeURIComponent(sValue) + sExpires + (sDomain ? "; domain=" + sDomain : "") + (sPath ? "; path=" + sPath : "; path=/") + (bSecure ? "; secure" : "");
+                return this.getItem(sKey) === String(sValue);
+            } catch (_) { return false; }
         },
         removeItem: function (sKey, sPath, sDomain) {
             if (!this.hasItem(sKey)) { return false; }
-            document.cookie = encodeURIComponent(sKey) + "=; expires=Thu, 01 Jan 1970 00:00:00 GMT" + (sDomain ? "; domain=" + sDomain : "") + (sPath ? "; path=" + sPath : "; path=/");
-            return true;
+            try {
+                document.cookie = encodeURIComponent(sKey) + "=; expires=Thu, 01 Jan 1970 00:00:00 GMT" + (sDomain ? "; domain=" + sDomain : "") + (sPath ? "; path=" + sPath : "; path=/");
+                return true;
+            } catch (_) { return false; }
         },
         hasItem: function (sKey) {
             if (!sKey || /^(?:expires|max\-age|path|domain|secure)$/i.test(sKey)) { return false; }
-            return (new RegExp("(?:^|;\\s*)" + encodeURIComponent(sKey).replace(/[\-\.\+\*]/g, "\\$&") + "\\s*\\=")).test(document.cookie);
+            try {
+                return (new RegExp("(?:^|;\\s*)" + encodeURIComponent(sKey).replace(/[\-\.\+\*]/g, "\\$&") + "\\s*\\=")).test(document.cookie);
+            } catch (_) { return false; }
         }
     };
 
@@ -64,13 +72,14 @@
     const useCookies = navigator.cookieEnabled;
     let mediaClearPromise = null;
     let refreshInFlight = null;
-    let refreshPersistent = true;
+    let memoryRefresh = null;
     let credentialRevision = 0;
     let terminalFailure = null;
     let authFailureHandler = null;
     const originalFetch = window.fetch ? window.fetch.bind(window) : null;
 
     const REFRESH_KEY = 'linglish_refresh_token';
+    const REFRESH_SESSION_ONLY_COOKIE = 'linglish_refresh_session_only';
     const DEVICE_KEY = 'linglish_device_id';
     const SESSION_MAX_AGE = 60 * 60 * 24 * 90;
     const RENEWAL_MARGIN = 300;
@@ -212,35 +221,45 @@
 
     function writeRefresh(token, remember) {
         if (!usable(token)) return;
-        refreshPersistent = remember !== false;
-        storageRemove('localStorage', REFRESH_KEY);
-        storageRemove('sessionStorage', REFRESH_KEY);
+        clearRefresh();
+        if (remember && useLocalStorage && storageSet('localStorage', REFRESH_KEY, token)) return;
+        if (!remember && useSessionStorage && storageSet('sessionStorage', REFRESH_KEY, token)) return;
+        if (useCookies && writeRefreshCookie(token, remember)) return;
+        if (remember && !useLocalStorage && useSessionStorage && storageSet('sessionStorage', REFRESH_KEY, token)) return;
+        memoryRefresh = { token, remember };
+    }
+
+    function writeRefreshCookie(token, remember) {
+        if (remember) return CookieStore.setItem(REFRESH_KEY, token, SESSION_MAX_AGE);
+        const sessionId = decodeJwtPayload(token)?.sid;
+        if (typeof sessionId !== 'string' || !sessionId
+            || !CookieStore.setItem(REFRESH_SESSION_ONLY_COOKIE, sessionId)) return false;
+        if (CookieStore.setItem(REFRESH_KEY, token)
+            && CookieStore.getItem(REFRESH_SESSION_ONLY_COOKIE) === sessionId) return true;
         CookieStore.removeItem(REFRESH_KEY);
-        MemoryStore.removeItem(REFRESH_KEY);
-        if (refreshPersistent && useLocalStorage && storageSet('localStorage', REFRESH_KEY, token)) return;
-        if (!refreshPersistent && useSessionStorage && storageSet('sessionStorage', REFRESH_KEY, token)) return;
-        if (useCookies && CookieStore.setItem(REFRESH_KEY, token, refreshPersistent ? SESSION_MAX_AGE : null)) return;
-        if (refreshPersistent && useLocalStorage === false && useSessionStorage && storageSet('sessionStorage', REFRESH_KEY, token)) return;
-        MemoryStore.setItem(REFRESH_KEY, token);
+        CookieStore.removeItem(REFRESH_SESSION_ONLY_COOKIE);
+        return false;
     }
 
     function readRefresh() {
         const local = useLocalStorage ? storageGet('localStorage', REFRESH_KEY) : null;
-        if (usable(local)) { refreshPersistent = true; return local; }
+        if (usable(local)) return { token: local, remember: true };
         const session = useSessionStorage ? storageGet('sessionStorage', REFRESH_KEY) : null;
-        if (usable(session)) { refreshPersistent = false; return session; }
+        if (usable(session)) return { token: session, remember: false };
         const cookie = useCookies ? CookieStore.getItem(REFRESH_KEY) : null;
-        if (usable(cookie)) { refreshPersistent = true; return cookie; }
-        const memory = MemoryStore.getItem(REFRESH_KEY);
-        if (usable(memory)) return memory;
-        return null;
+        if (usable(cookie)) {
+            const temporarySession = CookieStore.getItem(REFRESH_SESSION_ONLY_COOKIE);
+            return { token: cookie, remember: !temporarySession || decodeJwtPayload(cookie)?.sid !== temporarySession };
+        }
+        return memoryRefresh;
     }
 
     function clearRefresh() {
         storageRemove('localStorage', REFRESH_KEY);
         storageRemove('sessionStorage', REFRESH_KEY);
         CookieStore.removeItem(REFRESH_KEY);
-        MemoryStore.removeItem(REFRESH_KEY);
+        CookieStore.removeItem(REFRESH_SESSION_ONLY_COOKIE);
+        memoryRefresh = null;
     }
 
     function writeDeviceId(id) {
@@ -250,9 +269,12 @@
         }
     }
 
-    function getDeviceId() {
-        const existing = (useLocalStorage && storageGet('localStorage', DEVICE_KEY)) || MemoryStore.getItem(DEVICE_KEY);
-        if (usable(existing) && /^[A-Za-z0-9_-]{16,80}$/.test(existing)) return existing;
+    function getDeviceId(refreshToken = readRefresh()?.token) {
+        const saved = useLocalStorage && storageGet('localStorage', DEVICE_KEY);
+        const issued = decodeJwtPayload(refreshToken)?.did;
+        const cached = MemoryStore.getItem(DEVICE_KEY);
+        const device = [saved, issued, cached].find(value => typeof value === 'string' && /^[A-Za-z0-9_-]{16,80}$/.test(value));
+        if (device) return device;
         const bytes = new Uint8Array(16);
         if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
             window.crypto.getRandomValues(bytes);
@@ -336,7 +358,7 @@
         // Explicit login cleared the previous stores. A later tab may have
         // installed its own session while this page was waiting on media.
         if (revision !== credentialRevision || (issued && (readRawAccess() || readRefresh()))) return false;
-        const refresh = issued ? issued.refresh_token : readRefresh();
+        const refresh = issued ? issued.refresh_token : readRefresh()?.token;
         return persistSession(token, remember, refresh, issued?.device_id);
     }
 
@@ -396,7 +418,7 @@
         },
 
         clearToken: function (options) {
-            const refresh = readRefresh();
+            const refresh = readRefresh()?.token;
             const access = readRawAccess();
             clearLocalCredentials();
             const jobs = [];
@@ -407,7 +429,7 @@
                     method: 'POST',
                     credentials: 'same-origin',
                     headers: headers,
-                    body: JSON.stringify({ refresh_token: refresh || undefined, device_id: getDeviceId() }),
+                    body: JSON.stringify({ refresh_token: refresh || undefined, device_id: getDeviceId(refresh) }),
                 }).catch(function () { }));
             }
             if (!(options && options.skipMediaSession)) jobs.push(clearMediaSession());
@@ -479,17 +501,17 @@
 
     function readRenewalAttempt() {
         const refresh = readRefresh();
-        return { refresh, current: readRawAccess(), remember: refreshPersistent, revision: credentialRevision };
+        return { refresh: refresh?.token, current: readRawAccess(), remember: refresh?.remember, revision: credentialRevision };
     }
 
     function ownsRenewalResult(attempt) {
-        return attempt.revision === credentialRevision
-            && readRawAccess() === attempt.current
-            && readRefresh() === attempt.refresh && refreshPersistent === attempt.remember;
+        if (attempt.revision !== credentialRevision || readRawAccess() !== attempt.current) return false;
+        const refresh = readRefresh();
+        return refresh?.token === attempt.refresh && refresh?.remember === attempt.remember;
     }
 
     function renewalRequest(refresh) {
-        const deviceId = getDeviceId();
+        const deviceId = getDeviceId(refresh);
         return {
             method: 'POST',
             credentials: 'same-origin',
@@ -564,7 +586,7 @@
 
     function ownsFailure(revision, owner) {
         if (revision !== credentialRevision && revision !== terminalFailure?.revision) return false;
-        const current = readRawAccess() || readRefresh();
+        const current = readRawAccess() || readRefresh()?.token;
         if (!current) return revision === terminalFailure?.revision || !owner;
         return revision === credentialRevision && sameAccessSession(owner, current);
     }
@@ -592,7 +614,7 @@
             const sessionRequest = isSessionEndpoint(pathname);
             const signsOut = /\/auth\/logout$/.test(pathname);
             const sentAccess = !sessionRequest && !signsOut ? requestAccess(input, init) : null;
-            const owner = sentAccess || (authFailureHandler ? readRawAccess() || readRefresh() : null);
+            const owner = sentAccess || (authFailureHandler ? readRawAccess() || readRefresh()?.token : null);
             let retryInput = input;
             try { if (sentAccess && typeof input?.clone === 'function') retryInput = input.clone(); }
             catch (_) { retryInput = null; }
@@ -612,11 +634,11 @@
                     return response;
                 }
                 const current = response?.status === 401 && sentAccess ? readRawAccess() : null;
-                if (response?.status === 401 && retryInput && sameAccessSession(sentAccess, current || readRefresh())) {
+                if (response?.status === 401 && retryInput && sameAccessSession(sentAccess, current || readRefresh()?.token)) {
                     const renewed = current !== sentAccess && current && !accessExpired(current)
                         ? current : await AuthManager.ensureSession({ force: true });
                     if (revision === credentialRevision && sameAccessSession(sentAccess, renewed)
-                        && sameAccessSession(sentAccess, readRawAccess() || readRefresh())
+                        && sameAccessSession(sentAccess, readRawAccess() || readRefresh()?.token)
                         && renewed !== sentAccess && !accessExpired(renewed)) {
                         const headers = new Headers(init?.headers ?? input?.headers);
                         headers.set('Authorization', 'Bearer ' + renewed);

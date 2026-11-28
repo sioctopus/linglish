@@ -522,6 +522,60 @@ for (const diagnostic of ['quick-fix.html', 'test-auth.html']) {
   });
 }
 
+test('cookie-only browser renewal preserves an unchecked Remember choice across reload', { timeout: 15000 }, async (t) => {
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  t.after(() => context.close());
+  await context.addInitScript(() => {
+    for (const key of ['localStorage', 'sessionStorage']) {
+      Object.defineProperty(window, key, { get() { throw new DOMException('Storage blocked', 'SecurityError'); } });
+    }
+  });
+  const credential = claims => 'eyJhbGciOiJub25lIn0.' + Buffer.from(JSON.stringify({
+    sub: 7, sid: 'cookie-fixture-session', exp: 4102444800, ...claims,
+  })).toString('base64url') + '.fixture';
+  const token = credential({});
+  const deviceId = 'fixture_cookie_device';
+  const initial = credential({ did: deviceId, typ: 'refresh' });
+  const rotated = credential({ did: deviceId, typ: 'refresh', exp: 4102448400 });
+  const rotations = [];
+  const loginDevices = [];
+  const fixture = origin + '/browser-auth-cookie-test';
+  await context.route(fixture, route => route.fulfill({
+    contentType: 'text/html',
+    body: '<script src="/js/auth-manager.js"></script>',
+  }));
+  await context.route(origin + '/auth/refresh', route => {
+    const request = route.request();
+    const payload = request.postDataJSON();
+    rotations.push(payload.refresh_token);
+    if (request.headers()['x-linglish-device'] !== deviceId || payload.device_id !== deviceId) {
+      return route.fulfill({ status: 401, json: { message: 'TOKEN_EXPIRED' } });
+    }
+    return route.fulfill({ json: { access_token: token, refresh_token: rotated, device_id: deviceId } });
+  });
+  await context.route(origin + '/auth/login', route => {
+    loginDevices.push(route.request().headers()['x-linglish-device']);
+    return route.fulfill({ status: 401, json: { message: 'INVALID_CREDENTIALS' } });
+  });
+  const page = await context.newPage();
+  await page.goto(fixture);
+  assert.equal(await page.evaluate(({ token, initial, deviceId }) =>
+    AuthManager.saveLogin({ access_token: token, refresh_token: initial, device_id: deviceId }, false),
+  { token, initial, deviceId }), true);
+  await page.reload();
+  assert.equal(await page.evaluate(async () => (await fetch('/auth/login', { method: 'POST' })).status), 401);
+  assert.deepEqual(loginDevices, [deviceId]);
+  assert.equal(await page.evaluate(() => AuthManager.ensureSession({ force: true })), token);
+  assert.deepEqual(rotations, [initial]);
+  const cookies = await context.cookies(origin);
+  const refresh = cookies.find(cookie => cookie.name === 'linglish_refresh_token');
+  assert.equal(refresh?.value, rotated);
+  assert.equal(refresh.expires, -1);
+  assert.equal(cookies.find(cookie => cookie.name === 'authToken')?.expires, -1);
+  await page.evaluate(() => AuthManager.clearToken({ skipRevoke: true, skipMediaSession: true }));
+  assert.equal((await context.cookies(origin)).some(cookie => /^(?:authToken|linglish_(?:refresh_|token))/.test(cookie.name)), false);
+});
+
 test('mobile vocabulary keeps the non-remembered session scoped and signs out through AuthManager', { timeout: 30000 }, async (t) => {
   const context = await browser.newContext({ ...devices['iPhone 14'], serviceWorkers: 'block' });
   t.after(() => context.close());

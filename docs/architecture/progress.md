@@ -125,3 +125,11 @@ The backend suite passed 1,549 tests with 36 skips, and all 54 browser checks pa
 Startup XHR and background fetch now share one request and response policy, one ownership check and one credential writer. Both previously wrote refresh storage twice. A startup renewal into session storage could leave an older local access value shadowing its result. Background renewal could overwrite new credentials from another tab after waiting for media cleanup. New tests reproduced each issue.
 
 Independent review checked the backend session ID contract and the preserved blocking startup. It also identified lower-priority access copies and stale responses waiting on a newer media clear. The final tests verify that valid fallback copies are preserved and that superseded requests settle without waiting. The backend suite passed 1,555 tests with 36 skips. All 54 browser checks passed. All 89 manager loads use the updated asset revision.
+
+## Batch 18. Cookie fallback lifetime and device continuity
+
+Removed the mutable refresh lifetime flag. Credential reads carry the observed storage mode. New temporary fallback cookies retain their lifetime across reload and renewal. The lifetime marker belongs to the issued session ID, so a remembered credential written by an older tab stays remembered. Denied or incomplete cookie writes fall back to in-page memory.
+
+Independent review traced renewal to the backend device check and found that denied Web Storage could cause the browser to generate a different device on reload. The browser now restores the issued device from the stored refresh when no durable ID is available. The Chromium case rejects a mismatched device header or body and confirms that a rejected password attempt before renewal does not change the device. It also verifies the actual Cookie expiry and local clearance.
+
+The backend suite passed 1,560 tests with 36 skips. All 55 browser checks passed, and all 89 manager loads use the latest asset revision. The next ownership slice is the remaining homepage and first-lesson credential fallbacks.

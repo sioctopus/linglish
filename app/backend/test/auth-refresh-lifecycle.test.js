@@ -18,6 +18,23 @@ function storage(initial = {}, writes = []) {
   };
 }
 function jwt(exp, claims = {}) { return `eyJhbGciOiJub25lIn0.${Buffer.from(JSON.stringify({ sub: 7, exp, ...claims })).toString('base64url')}.fixture`; }
+function cookieJar() {
+  const cookies = new Map();
+  return {
+    cookies,
+    document: {
+      get cookie() {
+        return [...cookies].map(([key, entry]) => key + '=' + entry.value).join('; ');
+      },
+      set cookie(value) {
+        const [pair] = value.split(';');
+        const [key, content] = pair.split('=');
+        if (/expires=Thu, 01 Jan 1970/i.test(value)) cookies.delete(key);
+        else cookies.set(key, { value: content, persistent: /;\s*(?:expires|max-age)=/i.test(value) });
+      },
+    },
+  };
+}
 function harness(options = {}) {
   let now = 1_800_000_000_000;
   let blocked = Boolean(options.blocked);
@@ -380,24 +397,106 @@ test('a superseded renewal settles while a later sign-out still clears media', a
 });
 
 test('cookie fallback writes, reads and removes both access aliases when web storage is blocked', async () => {
-  const cookies = new Map();
-  const cookieStore = {
-    get cookie() { return [...cookies].map(([key, value]) => key + '=' + value).join('; '); },
-    set cookie(value) {
-      const [pair] = value.split(';');
-      const [key, content] = pair.split('=');
-      if (/expires=Thu, 01 Jan 1970/i.test(value)) cookies.delete(key);
-      else cookies.set(key, content);
-    },
-  };
-  const h = harness({ blocked: true, cookieStore });
+  const { cookies, document } = cookieJar();
+  const h = harness({ blocked: true, cookieStore: document });
   await h.manager.setToken(h.initialToken, true);
-  assert.equal(cookies.get('authToken'), h.initialToken);
-  assert.equal(cookies.get('linglish_token'), h.initialToken);
+  assert.equal(cookies.get('authToken').value, h.initialToken);
+  assert.equal(cookies.get('linglish_token').value, h.initialToken);
   assert.equal(h.manager.getToken(), h.initialToken);
   await h.manager.clearToken({ skipRevoke: true, skipMediaSession: true });
   assert.equal(h.manager.getToken(), null);
   assert.equal(cookies.size, 1, 'the version marker remains separate from credential storage');
+});
+
+test('a non-remembered cookie session stays temporary after reload and renewal', async () => {
+  const { cookies, document } = cookieJar();
+  const first = harness({ blocked: true, cookieStore: document });
+  const initial = jwt(1_800_080_000, { sid: 'temporary-session', typ: 'refresh' });
+  const rotated = jwt(1_800_086_400, { sid: 'temporary-session', typ: 'refresh' });
+  await first.manager.saveLogin({ access_token: first.initialToken, refresh_token: initial }, false);
+  assert.equal(cookies.get('authToken').persistent, false);
+  assert.equal(cookies.get('linglish_refresh_token').persistent, false);
+
+  const reloaded = harness({
+    blocked: true,
+    cookieStore: document,
+    fetch: async () => new Response(JSON.stringify({ access_token: first.initialToken, refresh_token: rotated })),
+  });
+  assert.equal(reloaded.manager.getToken(), first.initialToken);
+  await reloaded.manager.ensureSession({ force: true });
+  assert.equal(cookies.get('linglish_refresh_token').value, rotated);
+  assert.equal(cookies.get('authToken').persistent, false);
+  assert.equal(cookies.get('linglish_refresh_token').persistent, false);
+  await reloaded.manager.clearToken({ skipRevoke: true, skipMediaSession: true });
+  assert.deepEqual([...cookies.keys()], ['linglish_app_version']);
+});
+
+test('a remembered login from an older tab does not inherit another cookie session’s lifetime', async () => {
+  const { cookies, document } = cookieJar();
+  const first = harness({ blocked: true, cookieStore: document });
+  const temporary = jwt(1_800_080_000, { sid: 'temporary-session', typ: 'refresh' });
+  await first.manager.saveLogin({ access_token: first.initialToken, refresh_token: temporary }, false);
+  assert.ok(cookies.has('linglish_refresh_session_only'));
+  const access = jwt(1_800_008_000, { sid: 'remembered-session' });
+  const refresh = jwt(1_800_086_400, { sid: 'remembered-session', typ: 'refresh' });
+  document.cookie = `authToken=${access}; max-age=3600`;
+  document.cookie = `linglish_refresh_token=${refresh}; max-age=3600`;
+  const reloaded = harness({
+    blocked: true,
+    cookieStore: document,
+    fetch: async () => new Response(JSON.stringify({ access_token: access, refresh_token: refresh })),
+  });
+  assert.equal(await reloaded.manager.ensureSession({ force: true }), access);
+  assert.equal(cookies.get('linglish_refresh_token').persistent, true);
+  assert.equal(cookies.has('linglish_refresh_session_only'), false);
+});
+
+test('a temporary cookie write that drops its lifetime marker uses refresh memory', async () => {
+  const { cookies, document } = cookieJar();
+  const cookieStore = {
+    get cookie() { return document.cookie; },
+    set cookie(value) {
+      document.cookie = value;
+      if (cookies.has('linglish_refresh_token')) cookies.delete('linglish_refresh_session_only');
+    },
+  };
+  const h = harness({ blocked: true, cookieStore });
+  const refresh = jwt(1_800_086_400, { sid: 'fixture-session', typ: 'refresh' });
+  assert.equal(await h.manager.saveLogin({ access_token: h.initialToken, refresh_token: refresh }, false), true);
+  assert.equal(cookies.has('linglish_refresh_token'), false);
+  assert.equal(cookies.get('authToken').persistent, false);
+  await h.manager.ensureSession({ force: true });
+  assert.equal(JSON.parse(h.requests[0].init.body).refresh_token, refresh);
+});
+
+test('unmarked remembered cookies still renew as persistent credentials', async () => {
+  const { cookies, document } = cookieJar();
+  const first = harness({ blocked: true, cookieStore: document });
+  document.cookie = `authToken=${first.initialToken}; max-age=3600`;
+  document.cookie = 'linglish_refresh_token=initial-refresh; max-age=3600';
+  const reloaded = harness({ blocked: true, cookieStore: document });
+  await reloaded.manager.ensureSession({ force: true });
+  assert.equal(cookies.get('authToken').persistent, true);
+  assert.deepEqual(cookies.get('linglish_refresh_token'), { value: 'rotated-refresh', persistent: true });
+});
+
+test('a rejected or inaccessible cookie store falls back to in-page auth memory', async () => {
+  const stores = [
+    { get cookie() { return ''; }, set cookie(_) {} },
+    {
+      get cookie() { throw new DOMException('Cookies blocked', 'SecurityError'); },
+      set cookie(_) { throw new DOMException('Cookies blocked', 'SecurityError'); },
+    },
+  ];
+  for (const cookieStore of stores) {
+    const h = harness({ blocked: true, cookieStore });
+    assert.equal(await h.manager.saveLogin({ access_token: h.initialToken, refresh_token: 'initial-refresh' }, false), true);
+    assert.equal(h.manager.getToken(), h.initialToken);
+    assert.ok(await h.manager.ensureSession({ force: true }));
+    assert.equal(JSON.parse(h.requests[0].init.body).refresh_token, 'initial-refresh');
+    await h.manager.clearToken({ skipRevoke: true, skipMediaSession: true });
+    assert.equal(h.manager.getToken(), null);
+  }
 });
 
 test('a completed session check releases its tracked promise so a later expiry refreshes', async () => {

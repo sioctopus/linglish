@@ -173,3 +173,13 @@ Startup needs to expose fresh access synchronously to scripts on older pages. Ba
 All successful installs use one credential writer. It replaces access copies that shadow the selected tier and leaves lower-priority copies available. It writes refresh and device metadata once per response. Background renewal that must await existing media cleanup checks its ownership before waiting and again before committing. This guards storage observed during the wait. Browser-wide synchronization of media requests remains a separate concern.
 
 The behavioral tests cover both transports, reused session scope, stale aliases, invalid response identity and competing writes. The script revision gate protects cached browsers from mixing credential policy revisions.
+
+## 018. Refresh fallback retains the observed lifetime and device
+
+**Status:** Implemented for browser credential storage and both renewal transports.
+
+Reading a refresh credential now yields a value and its lifetime together. The previous reader updated a shared flag and interpreted any refresh cookie as remembered. New temporary cookie installs record the issued session ID in a session cookie and verify the pair after writing. An unrelated replacement from an older tab does not acquire that marker's lifetime. Unmarked legacy cookies retain their existing remembered behavior because script access cannot inspect cookie expiry attributes.
+
+Cookie stores may reject writes silently. Credential writes verify the result before selecting the cookie tier. If the temporary cookie pair cannot be established, the manager removes the partial write and falls back to the available storage policy. With storage denied, page memory continues to support the current document.
+
+Auth requests keep a valid stored device ID. When it is unavailable they reuse the device carried by the current issued refresh credential, then fall back to a page-local ID. This avoids a silent device change on Cookie-only reload or a rejected sign-in attempt. The server still validates the session and device. Loopback Chromium checks the actual Cookie expiry and rejects requests with a different device header or request body.
