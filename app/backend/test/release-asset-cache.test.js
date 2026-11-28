@@ -112,6 +112,24 @@ test('auth form and OAuth scripts match the current AuthManager contract', () =>
   }
 });
 
+test('active practice entry points load AuthManager before using page-scoped access', () => {
+  for (const name of ['practice-session', 'practice-session-desktop']) {
+    const page = name + '.html';
+    const entry = '/js/pages/' + name + '-app.js';
+    const file = path.join(frontend, page);
+    const html = fs.readFileSync(file, 'utf8');
+    const scripts = pageScripts(file);
+    const manager = scripts.findIndex(script => script.path === '/js/auth-manager.js');
+    const index = scripts.findIndex(script => script.path === entry);
+    assert.ok(manager >= 0 && index > manager, page);
+    assert.match(html, /<script src="\.\/js\/auth-manager\.js\?v=\d+"><\/script>/, page);
+    assert.equal(scripts[index].version, '2026112717');
+    const source = fs.readFileSync(path.join(frontend, entry), 'utf8');
+    assert.match(source, /getTokenForSession\(practiceSessionOwner\)/, page);
+    assert.doesNotMatch(source, /['"](?:authToken|linglish_token|linglish_refresh_token)['"]/, page);
+  }
+});
+
 test('survey, Today and registration load the single onboarding plan owner', () => {
   for (const page of ['welcome', 'today', 'mobile-today', 'desktop-auth', 'mobile-auth']) {
     const file = path.join(frontend, page + '.html');

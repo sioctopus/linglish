@@ -93,7 +93,7 @@ test('purpose-scoped practice share URLs remain supported without becoming media
   assert.match(desktop, /\.get\(['"]share['"]\)/);
   assert.match(
     desktop,
-    /getToken:\s*\(\)\s*=>\s*isShareMode\(\)\s*\?\s*null\s*:\s*refreshAuthToken\(\)/,
+    /getToken:\s*\(\)\s*=>\s*isShareMode\(\)\s*\?\s*null\s*:\s*getAuthToken\(\)/,
     'share lifecycle events must not supply an account token to media-session bootstrap',
   );
 });

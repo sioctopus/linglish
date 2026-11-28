@@ -221,3 +221,13 @@ Retaining a compatibility wrapper would keep unused UI, retry and session code b
 Home and statistics use the initiating session for protected profile requests and skip stale completions. Home’s level switch had no rendered controls or writer. Its unused handler and placeholder were removed while the level-aware training links still use the scoped profile. Statistics gathers the profile and metrics in one session before painting. The display-memory fallback for home and the browser-wide gamification cache remain separate browser state, and are recorded as further ownership work.
 
 After migrating those two imports, the root entry and its ten private modules were removed. A source gate resolves local JS asset references and rejects references to the removed graph. The retired asset URLs now use the normal static 404 path.
+
+## 023. Practice work stays with the session that opened the page
+
+The two active practice pages keep their playback and recording state for the document that the learner opened. Looking up whichever account is currently signed in would let old state issue requests under a different account. Freezing the access token would interrupt normal renewal. The controllers capture the opening credential, then obtain current access for that session through AuthManager. Desktop loads the manager before evaluating the controller, and both layouts use new controller asset revisions.
+
+The global request recovery now handles the mobile dialogue evaluation. Local replay and credential clearance were removed. Private role, speaker and cue requests require the opening session, including a fresh check before the established speaker fallback. Assessment, score history and media assignment check that session after asynchronous work. The desktop media retry skips cookie clearance once ownership is lost. Explicit share playback continues to use its share token.
+
+Recording upload and deletion check ownership before writing local state or updating playback. An earlier file read cannot overwrite the replacement account's cache entry. This guard leaves existing recording data readable under its original key. The older browser-wide recording format has no account identity, and its migration is tracked separately.
+
+Chromium checks cookie startup, access rotation, a late dialogue 401, and private speaker and role requests across account replacement. Controller tests cover successful late scoring, media cookie cleanup, waveform requests and delayed recording encoding. The pre-existing experiment route and the distinct catalogue and transcript pipelines are listed in the task pool.

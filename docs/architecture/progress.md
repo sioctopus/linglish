@@ -173,3 +173,11 @@ Migrated the desktop modal and statistics page to AuthManager, then removed the 
 The browser reproduced a login retagged as registration, a logout purging public caches, and requests or UI updates continuing from an earlier session in both desktop views. Five Chromium cases verify login and registration payloads and completion, protected logout with public-cache retention, and safe account replacement in the two views. A source gate blocks reintroduction of the old dependency graph.
 
 Independent review confirmed the retired dependency graph, worker cache boundary and kept API shapes. The backend suite passed 1,577 tests with 36 skips. All 70 browser checks passed. The next trace reproduced an old mobile dialogue assessment clearing a replacement session after a late 401.
+
+## Batch 23. Bind practice requests and completions to the opening session
+
+Mobile dialogue assessment uses the common renewal and retry path. Both active practice controllers receive current access for the session that opened their page. Private role reads cannot fall through to a replacement Cookie, and the speaker fallback stops once the owner changes. Desktop media retry skips cookie clearance when it loses its owner. A delayed file read or recording delete response cannot overwrite or clear a replacement account's local recording.
+
+Independent review and Chromium reproduced the old account clearance and private role fallback. The browser now verifies cookie startup, same-session rotation and protection after replacement in both layouts. Controller tests cover held scoring, media authorization, file encoding and anonymous waveform behavior. The backend suite passed 1,582 tests with 36 skips. All 73 browser checks passed.
+
+The experimental practice URL failed to link in the original public code. Its compatibility route and dead asset graph have a separate migration. Remaining catalogue reads and legacy video-only recording keys are tracked in the task pool.

@@ -1041,6 +1041,109 @@ test('landing shows a cookie-backed account and waits for managed sign-out', { t
   await page.locator('#hero-starter').waitFor({ state: 'visible' });
 });
 
+for (const filename of ['practice-session.html', 'practice-session-desktop.html']) {
+  test(filename + ' follows only the session that opened the practice page', { timeout: 15000 }, async (t) => {
+    const compact = filename === 'practice-session.html';
+    const context = await browser.newContext({ viewport: { width: compact ? 393 : 1280, height: 800 }, serviceWorkers: 'block' });
+    t.after(() => context.close());
+    const credential = (sub, revision) => 'eyJhbGciOiJub25lIn0.' + Buffer.from(JSON.stringify({
+      sub, sid: 'practice-owner-' + sub, revision, exp: 4102444800,
+    })).toString('base64url') + '.fixture';
+    const initial = credential(7, 1);
+    const rotated = credential(7, 2);
+    const replacement = credential(9, 1);
+    await context.addCookies([{ name: 'authToken', value: initial, url: origin }]);
+    let completeSpeakers;
+    const heldSpeakers = new Promise(resolve => { completeSpeakers = resolve; });
+    t.after(completeSpeakers);
+    const speakerRequests = [];
+    await context.route('**/*', async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== origin) return route.abort();
+      if (url.pathname.startsWith('/videos/')) return route.continue();
+      if (url.pathname === '/video-resources/123/speakers') {
+        speakerRequests.push(url.pathname);
+        await heldSpeakers;
+        return route.fulfill({ status: 404, json: {} });
+      }
+      if (url.searchParams.get('videoId') === '123' || url.searchParams.get('video_id') === '123') {
+        speakerRequests.push(url.pathname);
+        return route.fulfill({ json: { profile: { role_rotation: 2 } } });
+      }
+      if (['fetch', 'xhr'].includes(request.resourceType()) && !/\.(js|css|html|json)$/.test(url.pathname)) {
+        return route.fulfill({ json: { items: [video], video } });
+      }
+      return route.continue();
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(4000);
+    const [firstRequest] = await Promise.all([
+      page.waitForRequest(request => /^\/video-resources(?:\/1)?$/.test(new URL(request.url()).pathname)),
+      page.goto(origin + '/' + filename + '?videoId=1&mode=shadowing'),
+    ]);
+    assert.equal(firstRequest.headers().authorization, 'Bearer ' + initial);
+    const readPracticeToken = () => page.evaluate(() => getAuthToken());
+    assert.equal(await readPracticeToken(), initial);
+    assert.equal(await page.evaluate(token => AuthManager.saveLogin({ access_token: token }, false), rotated), true);
+    assert.equal(await readPracticeToken(), rotated);
+    const beforeReplacement = page.waitForRequest(request => new URL(request.url()).pathname === '/video-resources/123/speakers');
+    const loadingSpeakers = page.evaluate(() => loadPracticeSpeakers(123));
+    assert.equal((await beforeReplacement).headers().authorization, 'Bearer ' + rotated);
+    assert.equal(await page.evaluate(token => AuthManager.saveLogin({ access_token: token }, false), replacement), true);
+    await context.addCookies([{ name: 'authToken', value: replacement, url: origin }]);
+    completeSpeakers();
+    await loadingSpeakers;
+    assert.equal(await page.evaluate(() => loadRoleProfile(123)), null);
+    assert.deepEqual(speakerRequests, ['/video-resources/123/speakers']);
+    assert.equal(await readPracticeToken(), null);
+    assert.equal(await page.evaluate(() => AuthManager.getToken()), replacement);
+  });
+}
+
+test('a mobile dialogue assessment 401 never signs out a replacement account', { timeout: 15000 }, async (t) => {
+  const context = await browser.newContext({ viewport: { width: 393, height: 800 }, serviceWorkers: 'block' });
+  t.after(() => context.close());
+  const credential = sub => 'eyJhbGciOiJub25lIn0.' + Buffer.from(JSON.stringify({
+    sub, sid: 'dialogue-fixture-' + sub, exp: 4102444800,
+  })).toString('base64url') + '.fixture';
+  const original = credential(7);
+  const replacement = credential(9);
+  await context.addCookies([{ name: 'authToken', value: original, url: origin }]);
+  let respond;
+  const assessment = new Promise(resolve => { respond = resolve; });
+  t.after(respond);
+  const requests = [];
+  await context.route('**/*', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === '/pronunciation/assess' || url.pathname === '/auth/logout') {
+      requests.push({ path: url.pathname, bearer: request.headers().authorization });
+    }
+    if (url.pathname === '/pronunciation/assess') {
+      await assessment;
+      return route.fulfill({ status: 401, json: { message: 'UNAUTHORIZED' } });
+    }
+    if (['fetch', 'xhr'].includes(request.resourceType()) && !/\.(js|css|html|json)$/.test(url.pathname)) {
+      return route.fulfill({ json: { items: [video], video } });
+    }
+    return route.continue();
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(4000);
+  await page.goto(origin + '/practice-session.html?videoId=1&mode=dialogue');
+  const sent = page.waitForRequest(request => new URL(request.url()).pathname === '/pronunciation/assess');
+  const submitting = page.evaluate(() => performDialogueASR(new Blob(['fixture recording']), 'Try again.'));
+  assert.equal((await sent).headers().authorization, 'Bearer ' + original);
+  assert.equal(await page.evaluate(token => AuthManager.saveLogin({ access_token: token }, false), replacement), true);
+  respond();
+  assert.equal(await submitting, null);
+  assert.equal(await page.evaluate(() => performDialogueASR(new Blob(['stale recording']), 'Try again.')), null);
+  assert.equal(await page.evaluate(() => AuthManager.getToken()), replacement);
+  assert.deepEqual(requests, [{ path: '/pronunciation/assess', bearer: 'Bearer ' + original }]);
+});
+
 test('today leaves a replacement account intact when its previous profile request gets 401', { timeout: 15000 }, async (t) => {
   const context = await browser.newContext({ serviceWorkers: 'block' });
   t.after(() => context.close());

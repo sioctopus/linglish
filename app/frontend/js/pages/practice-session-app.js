@@ -1,4 +1,10 @@
 
+      const practiceSessionOwner = window.AuthManager?.getToken() ?? null;
+
+      function getAuthToken() {
+        return window.AuthManager?.getTokenForSession(practiceSessionOwner) ?? null;
+      }
+
       // 返回移动端实战场页面
       function goBack() {
         window.location.href = './mobile-arena.html';
@@ -428,6 +434,8 @@
       async function fetchOriginalWaveformFromServer(videoId, startSec, endSec, points = 240, timeoutMs = 2000) {
         if (!videoId) return null;
         if (!waveformSegmentationConfig.enabled) return null;
+        const token = getAuthToken();
+        if (practiceSessionOwner && !token) return null;
         const key = `${videoId}:${Number(startSec || 0).toFixed(2)}:${Number(endSec || 0).toFixed(2)}:${Number(points || 240)}`;
         if (waveformOriginalCache.has(key)) {
           return waveformOriginalCache.get(key);
@@ -440,14 +448,14 @@
           params.set('start', String(startSec || 0));
           params.set('end', String(endSec || 0));
           params.set('points', String(points || 240));
-          const token = getAuthToken();
           const res = await fetch(`${API_BASE}/video-resources/${encodeURIComponent(String(videoId))}/waveform?${params.toString()}`, {
             headers: token ? { Authorization: `Bearer ${token}` } : {},
+            credentials: token ? 'same-origin' : 'omit',
             signal: controller.signal
           });
           if (!res.ok) return null;
           const data = await res.json();
-          if (!data || !Array.isArray(data.samples)) return null;
+          if ((token && !getAuthToken()) || !Array.isArray(data?.samples)) return null;
           const arr = Float32Array.from(data.samples);
           waveformOriginalCache.set(key, arr);
           return arr;
@@ -1351,6 +1359,8 @@
       }
 
       async function processDialogueRecording(blob, originalText) {
+        const token = getAuthToken();
+        if (!token) return;
         const asrContentEl = document.getElementById('asr-text-content');
         if (asrContentEl) {
           asrContentEl.innerHTML = '<div class="loading">正在识别...</div>';
@@ -1363,7 +1373,7 @@
           formData.append('text', originalText);
 
           // Call API
-          const headers = token ? { 'Authorization': `Bearer ${token}` } : {};
+          const headers = { Authorization: 'Bearer ' + token };
           const res = await fetch(`${API_BASE}/audio/transcribe-align`, {
             method: 'POST',
             headers: headers,
@@ -1373,6 +1383,7 @@
           let result;
           if (res.ok) {
             result = await res.json();
+            if (!getAuthToken()) return;
           } else {
             throw new Error('ASR failed');
           }
@@ -1419,7 +1430,7 @@
           audio.onended = () => {
             // Proceed to next sentence after a short delay
             setTimeout(() => {
-              if (document.getElementById('auto-mode-toggle').checked) {
+              if (getAuthToken() && document.getElementById('auto-mode-toggle').checked) {
                 playNextDialogueSentence();
               }
             }, 1000);
@@ -1427,6 +1438,7 @@
           audio.play();
 
         } catch (err) {
+          if (!getAuthToken()) return;
           console.error('[Dialogue] ASR failed:', err);
           if (asrContentEl) {
             asrContentEl.innerHTML = '<span style="color: red;">识别失败</span>';
@@ -1434,7 +1446,7 @@
 
           // Fallback: just play next
           setTimeout(() => {
-            if (document.getElementById('auto-mode-toggle').checked) {
+            if (getAuthToken() && document.getElementById('auto-mode-toggle').checked) {
               playNextDialogueSentence();
             }
           }, 2000);
@@ -3185,6 +3197,7 @@
         } catch (e) {
           console.warn('[Dialogue Recording] Could not validate audio duration:', e);
         }
+        if (!getAuthToken()) return;
 
         // Hide recording status
         const dialogueStatus = document.getElementById('dialogue-status');
@@ -3203,6 +3216,7 @@
         if (dialogueState.currentSentence) {
           await performDialogueASR(blob, dialogueState.currentSentence.text);
         }
+        if (!getAuthToken()) return;
 
         // Show action buttons after ASR
         const actionButtons = document.getElementById('dialogue-action-buttons');
@@ -3362,7 +3376,7 @@
        * Perform ASR (Speech Recognition) for dialogue mode
        */
       async function performDialogueASR(audioBlob, originalText) {
-        console.log('[Dialogue ASR] Starting recognition...');
+        if (!getAuthToken()) return null;
 
         // Show ASR section
         const asrSection = document.getElementById('asr-comparison-section');
@@ -3391,59 +3405,20 @@
             reader.readAsDataURL(audioBlob);
           });
 
-          // Ensure we have a valid account token, not a placeholder.
-          const freshToken = await ensureAuthToken();
-
-          // Call pronunciation API（与桌面版保持一致，交由后端决定provider与fallback）
-          const headers = {
-            'Content-Type': 'application/json'
-          };
-          if (freshToken) headers['Authorization'] = `Bearer ${freshToken}`;
-
-          const assessUrl = `${API_BASE}/pronunciation/assess`;
-
-          let response = await fetch(assessUrl, {
+          const token = getAuthToken();
+          if (!token) return null;
+          const response = await fetch(API_BASE + '/pronunciation/assess', {
             method: 'POST',
-            headers,
+            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
             body: JSON.stringify({
               text: originalText,
               audio_data: audioBase64,
               fast_asr: true,
-              lemma: null
-            })
+              lemma: null,
+            }),
           });
 
-          // If token missing/expired and we're in guest mode, try guest login once and retry.
-          // For registered users, prompt re-login instead of silently switching to guest.
-          if (response.status === 401) {
-            try {
-              console.warn('[Auth] /pronunciation/assess 401', {
-                hasToken: Boolean(freshToken),
-                guestMode: isGuestMode(),
-              });
-            } catch (_) { }
-
-            if (isGuestMode()) {
-              const retryToken = await ensureAuthToken({ force: true });
-              if (retryToken) {
-                headers['Authorization'] = `Bearer ${retryToken}`;
-                response = await fetch(`${API_BASE}/pronunciation/assess`, {
-                  method: 'POST',
-                  headers,
-                  body: JSON.stringify({
-                    text: originalText,
-                    audio_data: audioBase64,
-                    fast_asr: true,
-                    lemma: null
-                  })
-                });
-              }
-            } else {
-              clearAuthToken();
-              throw new Error('登录已过期，请重新登录后再试');
-            }
-          }
-
+          if (!getAuthToken()) return null;
           if (!response.ok) {
             let errorData = null;
             try { errorData = await response.json(); } catch (_) { }
@@ -3451,6 +3426,8 @@
               const text = await response.text().catch(() => '');
               errorData = { message: text ? text.slice(0, 200) : '' };
             }
+            if (!getAuthToken()) return null;
+            if (response.status === 401) throw new Error('登录已过期，请重新登录后再试');
             if (response.status === 402 && errorData.code === 'PRONUNCIATION_DAILY_LIMIT_REACHED') {
               const quota = errorData.quota || {};
               const tier = String(quota.tier || 'free').toLowerCase();
@@ -3464,23 +3441,19 @@
           }
 
           const data = await response.json();
+          if (!getAuthToken()) return null;
           const asrText = data.hypothesis || '';
           const accuracy = data.assessment?.accuracy || 0;
-
-          console.log('[Dialogue ASR] Recognition result:', {
-            hypothesis: asrText,
-            accuracy: accuracy,
-            originalText: originalText
-          });
 
           applyDialogueASRResult(originalText, asrText, accuracy, audioBlob);
 
           return asrText;
         } catch (error) {
+          if (!getAuthToken()) return null;
           console.error('[Dialogue ASR] Recognition failed:', error);
 
           if (asrTextEl) {
-            asrTextEl.innerHTML = `<span style="color: #dc2626;">识别失败: ${error.message}</span>`;
+            asrTextEl.textContent = '识别失败: ' + error.message;
           }
 
           // If permission error, show message
@@ -3931,112 +3904,8 @@
 
 
 
-      // Reuse auth token lookups across mobile/desktop implementations
-      function getAuthToken() {
-        try {
-          if (window.AuthManager && typeof window.AuthManager.getToken === 'function') {
-            const t = window.AuthManager.getToken();
-            if (t) return t;
-          }
-
-          const stores = [localStorage, sessionStorage];
-          const keys = ['authToken', 'linglish_token', 'token'];
-          for (const store of stores) {
-            if (!store || typeof store.getItem !== 'function') continue;
-            for (const key of keys) {
-              const val = store.getItem(key);
-              if (val && val !== 'undefined' && val !== 'null') {
-                return val;
-              }
-            }
-          }
-        } catch (err) {
-          console.warn('[Auth] Failed to read token:', err);
-        }
-        return null;
-      }
-
-      function isValidTokenFormat(token) {
-        if (!token || typeof token !== 'string') return false;
-        if (token === 'guest-token') return false;
-        const parts = token.split('.');
-        return parts.length === 3 && parts[0] && parts[1];
-      }
-
-      function parseJwtPayload(token) {
-        try {
-          if (!isValidTokenFormat(token)) return null;
-          let payloadB64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-          while (payloadB64.length % 4) payloadB64 += '=';
-          const json = atob(payloadB64);
-          return JSON.parse(json);
-        } catch (_) {
-          return null;
-        }
-      }
-
-      function isTokenExpired(token) {
-        const payload = parseJwtPayload(token);
-        const exp = payload && typeof payload.exp === 'number' ? payload.exp : null;
-        if (!exp) return false;
-        const now = Math.floor(Date.now() / 1000);
-        return exp < now;
-      }
-
-      async function clearAuthToken() {
-        try {
-          if (window.AuthManager && typeof window.AuthManager.clearToken === 'function') {
-            await window.AuthManager.clearToken();
-          }
-        } catch (_) { }
-        try { localStorage.removeItem('authToken'); } catch (_) { }
-        try { localStorage.removeItem('linglish_token'); } catch (_) { }
-        try { sessionStorage.removeItem('authToken'); } catch (_) { }
-        try { sessionStorage.removeItem('linglish_token'); } catch (_) { }
-        try { localStorage.removeItem('token'); } catch (_) { }
-        try { sessionStorage.removeItem('token'); } catch (_) { }
-      }
-
-      function isGuestMode() {
-        try {
-          return (
-            sessionStorage.getItem('isGuest') === 'true' ||
-            localStorage.getItem('isGuest') === 'true' ||
-            sessionStorage.getItem('is_guest') === 'true' ||
-            localStorage.getItem('is_guest') === 'true'
-          );
-        } catch (_) {
-          return false;
-        }
-      }
-
-      async function ensureAuthToken({ force = false } = {}) {
-        const existing = getAuthToken();
-        const existingUsable = isValidTokenFormat(existing) && !isTokenExpired(existing);
-        if (!force && existingUsable) return existing;
-
-        if (isValidTokenFormat(existing) && isTokenExpired(existing)) {
-          if (window.AuthManager && typeof window.AuthManager.ensureSession === 'function') {
-            try {
-              const renewed = await window.AuthManager.ensureSession({ force: true });
-              if (renewed) return renewed;
-            } catch (_) { }
-          }
-          await clearAuthToken();
-        }
-        return existing;
-      }
-
-      function buildAuthHeaders(base = {}) {
-        const token = getAuthToken();
-        return token ? { ...base, 'Authorization': `Bearer ${token}` } : base;
-      }
-
-
       const API_BASE = '';
       let dialogueHighlightListener = null;
-      const token = getAuthToken();
-
       const videoPlayer = document.getElementById('practice-video');
       const playOverlay = document.getElementById('play-overlay');
       const youtubePlayerContainer = document.getElementById('youtube-player-container');
@@ -4125,12 +3994,14 @@
       const practiceCurrentLine = document.getElementById('practice-current-line');
 
       async function loadRoleProfile(videoId) {
+        const token = getAuthToken();
+        if (!token) return null;
         try {
-          const headers = token ? { 'Authorization': `Bearer ${token}` } : {};
+          const headers = { 'Authorization': `Bearer ${token}` };
           const res = await fetch(`${API_BASE}/video-role-profiles?video_id=${encodeURIComponent(videoId)}`, { headers });
           if (!res.ok) return null;
           const data = await res.json();
-          return data?.profile || null;
+          return getAuthToken() ? data?.profile || null : null;
         } catch (e) {
           console.warn('[Practice] loadRoleProfile failed:', e);
           return null;
@@ -4138,6 +4009,8 @@
       }
 
       async function saveRoleProfile({ scope = 'user' } = {}) {
+        const token = getAuthToken();
+        if (!token) return null;
         try {
           if (!state.videoId) return null;
           const headers = {
@@ -4172,7 +4045,7 @@
             return null;
           }
           const data = await res.json();
-          return data?.profile || null;
+          return getAuthToken() ? data?.profile || null : null;
         } catch (e) {
           console.warn('[Practice] saveRoleProfile failed:', e);
           return null;
@@ -6920,7 +6793,7 @@
       }
 
       function ensureToken() {
-        if (!token) {
+        if (!getAuthToken()) {
           alert('请先登录后再进入练习页面');
           window.location.href = './index.html';
           throw new Error('Missing auth token');
@@ -7169,18 +7042,23 @@
         const mediaSession = window.LinglishMediaSession;
         if (!accountToken || !mediaSession) throw new Error('MEDIA_SESSION_UNAVAILABLE');
         const mediaState = await mediaSession.ensure({ token: accountToken });
+        const access = getAuthToken();
+        if (!access) throw new Error('SESSION_CHANGED');
         return mediaSession.setElementSource(element, source, {
           mode: mediaState.mode,
-          legacyToken: accountToken,
+          legacyToken: access,
         });
       }
 
       window.LinglishMediaSession?.bindLifecycle({
         getToken: getAuthToken,
-        onError: () => updatePracticeFeedback('媒体授权已失效，请重试', '#dc2626'),
+        onError: () => {
+          if (getAuthToken()) updatePracticeFeedback('媒体授权已失效，请重试', '#dc2626');
+        },
       });
 
       async function fetchPracticeRecordings(videoId, speaker = null) {
+        const token = getAuthToken();
         if (!token || !videoId) return [];
         const speakerQuery = speaker ? `?speaker=${encodeURIComponent(speaker)}` : '';
         try {
@@ -7198,6 +7076,7 @@
             return [];
           }
           const data = await res.json();
+          if (!getAuthToken()) return [];
           const items = Array.isArray(data?.items) ? data.items : [];
           pushDebug('获取服务器录音', { count: items.length });
           return items;
@@ -7209,6 +7088,7 @@
       }
 
       async function uploadRecordingToServer({ videoId, segmentIndex, speaker, audioData, durationSec }) {
+        const token = getAuthToken();
         if (!token || !videoId) return null;
         try {
           const res = await fetch(`${API_BASE}/video-resources/${videoId}/recordings`, {
@@ -7225,17 +7105,20 @@
             }),
           });
 
+          if (!getAuthToken()) return null;
           if (res.status === 401) {
             alert('登录信息已过期，请重新登录。');
             throw new Error('UNAUTHORIZED');
           }
           if (!res.ok) {
             const text = await res.text();
+            if (!getAuthToken()) return null;
             throw new Error(text || `上传失败 (${res.status})`);
           }
           const data = await res.json();
-          return data?.recording || null;
+          return getAuthToken() ? data?.recording || null : null;
         } catch (err) {
+          if (!getAuthToken()) return null;
           console.error('[录音上传] 失败:', err);
           throw err;
         }
@@ -7614,6 +7497,8 @@
             if (!videoId) {
               throw new Error('无法获取视频ID');
             }
+            const token = getAuthToken();
+            if (!token) throw new Error('登录状态已变化，请重新打开练习。');
             const headers = { 'Authorization': `Bearer ${token}` };
 
             console.log(`[清除录音] 开始删除视频 ${videoId} 的所有录音...`);
@@ -7626,8 +7511,10 @@
 
             console.log(`[清除录音] 响应状态: ${response.status} ${response.statusText}`);
 
+            if (!getAuthToken()) return;
             if (response.ok) {
               const result = await response.json();
+              if (!getAuthToken()) return;
               console.log(`[清除录音] 成功删除 ${result.deletedCount || 0} 个文件`);
 
               // 清除本地缓存
@@ -7669,6 +7556,7 @@
               throw new Error(errorMsg);
             }
           } catch (err) {
+            if (practiceSessionOwner && !getAuthToken()) return;
             console.error('[清除录音] 失败:', err);
             const errorMessage = err.message || err.toString() || '未知错误';
             alert(`❌ 删除录音失败：${errorMessage}\n\n请稍后重试或联系技术支持。`);
@@ -8284,6 +8172,10 @@
             const reader = new FileReader();
             reader.onloadend = async () => {
               try {
+                if (practiceSessionOwner && !getAuthToken()) {
+                  resolve(null);
+                  return;
+                }
                 const base64data = reader.result;
                 const key = buildSegmentKey(segmentIndex);
                 if (!key) {
@@ -8368,6 +8260,10 @@
                   pushDebug('上传录音失败', { segmentIndex: key, error: uploadErr?.message || uploadErr });
                 }
 
+                if (practiceSessionOwner && !getAuthToken()) {
+                  resolve(null);
+                  return;
+                }
                 ensureAudioModeAvailability();
                 audioModeManager.setMode(currentAudioMode);
                 updateAudioModeButtons();
@@ -8709,6 +8605,7 @@
           // Dialogue Mode: Use real ASR
           const asrResult = await performASR(processedBlob, line.text);
           await recordingSavePromise;
+          if (!getAuthToken()) return;
 
           // Setup Play Button
           const playBtn = document.getElementById('mobile-play-recording-btn');
@@ -8726,6 +8623,7 @@
 
             // Auto-play recording for review
             setTimeout(() => {
+              if (!getAuthToken()) return;
               const audio = new Audio(URL.createObjectURL(processedBlob));
               audio.play().catch(err => {
                 console.warn('[AutoPlay] Failed (likely policy), user can click button:', err);
@@ -9790,6 +9688,8 @@
       }
 
       async function loadPracticeSpeakers(videoId) {
+        const token = getAuthToken();
+        if (!token) return;
         const headers = { 'Authorization': `Bearer ${token}` };
         let data = null;
 
@@ -9806,8 +9706,12 @@
         }
 
         if (!data) {
+          const fallbackToken = getAuthToken();
+          if (!fallbackToken) return;
           try {
-            const res = await fetch(`${API_BASE}/practice/speakers?videoId=${videoId}`, { headers });
+            const res = await fetch(`${API_BASE}/practice/speakers?videoId=${videoId}`, {
+              headers: { 'Authorization': `Bearer ${fallbackToken}` },
+            });
             if (res.ok) {
               data = await res.json();
             }
@@ -9816,6 +9720,7 @@
           }
         }
 
+        if (!getAuthToken()) return;
         state.speakers = Array.isArray(data?.speakers) ? data.speakers : [];
         state.hasServerSpeakers = state.speakers.length > 0;
         populateSpeakerSelect();
@@ -9836,6 +9741,7 @@
         // 加载并应用个人角色配置（数量、轮换、命名）
         try {
           const prof = await loadRoleProfile(videoId);
+          if (!getAuthToken()) return;
           state.roleProfile = prof || null;
           if (prof) {
             if (Number.isFinite(Number(prof.role_rotation))) {
@@ -10464,6 +10370,8 @@
           window.location.href = './mobile-explore.html';
           return;
         }
+        const token = getAuthToken();
+        if (!token) return;
         const headers = { 'Authorization': `Bearer ${token}` };
         let videoList = [];
         try {
@@ -10499,7 +10407,6 @@
         overrideLevel = (overrideLevel || '').toString().trim().toLowerCase();
         if (!['beginner', 'intermediate', 'advanced'].includes(overrideLevel)) overrideLevel = null;
 
-        const headers = { 'Authorization': `Bearer ${token}` };
 
         // 检测是否是国内用户（用于跳过YouTube API）
         try {
@@ -10511,6 +10418,10 @@
           console.warn('[Init] Failed to check mainland user status');
           state.isMainlandUser = false;
         }
+
+        const token = getAuthToken();
+        if (!token) return;
+        const headers = { 'Authorization': `Bearer ${token}` };
 
         let videoList = [];
         try {
@@ -10580,6 +10491,7 @@
         audioModeManager.cleanup(videoPlayer);
         try {
           const remoteRecordings = await fetchPracticeRecordings(state.videoId);
+          if (practiceSessionOwner && !getAuthToken()) return;
           state.serverRecordings = remoteRecordings;
           audioModeManager.loadUserRecordings(state.videoId, remoteRecordings);
         } catch (err) {

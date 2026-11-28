@@ -13,6 +13,86 @@ function extract(source, name) {
   return match[0];
 }
 
+test('desktop media assignment does not clear a replacement media session', async () => {
+  let access = 'old';
+  let completeMedia;
+  const pendingMedia = new Promise(resolve => { completeMedia = resolve; });
+  let clears = 0;
+  let assignments = 0;
+  const context = vm.createContext({
+    getAuthToken: () => access,
+    isShareMode: () => false,
+    buildProtectedUrl: () => '/uploads/recording.webm',
+    window: {
+      LinglishMediaSession: {
+        ensure: () => pendingMedia,
+        clear: async () => { clears++; },
+        setElementSource: () => { assignments++; },
+      },
+    },
+  });
+  const source = read('practice-session-desktop.html');
+  for (const name of ['authorizeProtectedMediaSource', 'setProtectedMediaSource']) {
+    vm.runInContext(extract(source, name), context);
+  }
+  const element = {};
+  const playing = context.setProtectedMediaSource(element, '/uploads/recording.webm');
+  access = null;
+  completeMedia({ mode: 'cookie' });
+  await assert.rejects(playing, /SESSION_CHANGED/);
+  assert.equal(element.src, undefined);
+  assert.equal(assignments, 0);
+  assert.equal(clears, 0);
+});
+
+test('desktop shadowing ignores a successful assessment returned after account replacement', async () => {
+  let access = 'old';
+  let completeAssessment;
+  let assessmentSent;
+  const sent = new Promise(resolve => { assessmentSent = resolve; });
+  const assessment = new Promise(resolve => { completeAssessment = resolve; });
+  const state = { videoId: 12 };
+  const scorePanels = [];
+  const context = vm.createContext({
+    state,
+    currentPracticeMode: 'shadowing',
+    practiceSessionOwner: 'old',
+    getAuthToken: () => access,
+    updateAutoStatus() {},
+    setAnalysisStage() {},
+    requestAnimationFrame: callback => callback(),
+    setTimeout: callback => callback(),
+    audioModeManager: { isMobileEnvironment: false },
+    isLikelyMobileDevice: false,
+    trimSilence: async blob => ({ blob, trimmedDuration: 1 }),
+    updatePracticeScorePanel: panel => scorePanels.push(panel),
+    computeSpeechRateWpm: () => 100,
+    showAchievementToast() {},
+    handleRecordingPassed() {},
+    FileReader: class {
+      readAsDataURL() {
+        this.result = 'data:audio/webm;base64,YQ==';
+        this.onload();
+      }
+    },
+    fetch(url, options) {
+      assert.equal(url, '/pronunciation/assess');
+      assert.equal(options.headers.Authorization, 'Bearer old');
+      assessmentSent();
+      return assessment;
+    },
+  });
+  vm.runInContext(extract(read('practice-session-desktop.html'), 'evaluateRecording'), context);
+  const scoring = context.evaluateRecording({ text: 'Try again.' }, { size: 1 });
+  await sent;
+  access = null;
+  completeAssessment({ ok: true, json: async () => ({ assessment: { accuracy: 100 } }) });
+  await scoring;
+  assert.deepEqual(scorePanels, []);
+  assert.equal(state.lastPronunciationEval, undefined);
+  assert.equal(state.sessionScoreHistory, undefined);
+});
+
 function localPlaybackContext(play) {
   const elements = new Map();
   const video = {
@@ -46,6 +126,34 @@ function localPlaybackContext(play) {
 }
 
 for (const page of ['practice-session.html', 'practice-session-desktop.html']) {
+  test(`${page}: an earlier recording cannot overwrite the cache when encoding finishes`, async () => {
+    let access = 'old';
+    let finishEncoding;
+    const key = 'user_recordings_12';
+    const storage = new Map([[key, '{"recordings":{"3":{"audioData":"replacement audio"}}}']]);
+    const context = vm.createContext({
+      practiceSessionOwner: 'old',
+      getAuthToken: () => access,
+      state: { videoId: 12, selectedSpeaker: 'Speaker 1' },
+      buildSegmentKey: String,
+      normalizeSegmentIndex: Number,
+      localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
+      pushDebug() {},
+      FileReader: class {
+        readAsDataURL() {
+          this.result = 'old audio';
+          finishEncoding = this.onloadend;
+        }
+      },
+    });
+    vm.runInContext(extract(read(page), 'saveUserRecording'), context);
+    const saving = context.saveUserRecording(3, { size: 1 });
+    access = null;
+    await finishEncoding();
+    assert.equal(await saving, null);
+    assert.equal(JSON.parse(storage.get(key)).recordings[3].audioData, 'replacement audio');
+  });
+
   test(`${page}: cancelling a pending local play does not start a muted retry`, async () => {
     let calls = 0;
     let rejectPlay;
@@ -234,9 +342,10 @@ for (const page of ['practice-session.html', 'practice-session-desktop.html']) {
       state: { videoId: 162, originalWaveformCache: new Map() },
       waveformOriginalCache: new Map(), waveformSegmentationConfig: { enabled: true },
       window: { location: { search: '?videoId=162' } },
-      API_BASE: '', getAuthToken: () => null, refreshAuthToken: () => null, debugMode: false,
+      API_BASE: '', practiceSessionOwner: null, getAuthToken: () => null, debugMode: false,
       setTimeout(fn) { queueMicrotask(fn); return 1; }, clearTimeout() {},
       fetch(url, options) {
+        assert.equal(options.credentials, 'omit');
         signal = options.signal;
         if (!signal) return Promise.reject(new Error('missing request deadline'));
         return new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))));

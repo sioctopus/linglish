@@ -133,7 +133,7 @@ function externalPracticeContext(fetch) {
   const start = { disabled: true };
   let renders = 0;
   Object.assign(context, {
-    state, fetch, API_BASE: '', refreshAuthToken: () => 'account-token',
+    state, fetch, API_BASE: '', getAuthToken: () => 'account-token',
     sessionStorage: { getItem: () => null },
     document: { getElementById: (id) => id === 'start-practice-btn' ? start : null, querySelector: () => null },
     videoPlayer: player,

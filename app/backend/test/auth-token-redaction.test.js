@@ -127,7 +127,8 @@ test('logout and account-switch paths clear the media cookie through the shared 
   assert.doesNotMatch(reader, /\/auth\/guest/);
 
   const practice = readPage('practice-session.html');
-  assert.match(practice, /await window\.AuthManager\.clearToken\(\)/);
+  assert.match(practice, /getTokenForSession\(practiceSessionOwner\)/);
+  assert.doesNotMatch(practice, /clearAuthToken|AuthManager\.clearToken\(/);
   assert.doesNotMatch(practice, /\/auth\/guest/);
 
 });
