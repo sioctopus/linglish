@@ -567,6 +567,24 @@
       margin-top: 34px;
     }
 
+    .hero-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0 22px;
+      margin-top: 14px;
+    }
+
+    .hero-links a {
+      padding: 10px 0;
+      color: var(--green-strong);
+      font-weight: 700;
+    }
+
+    #hero-title {
+      font-size: clamp(40px, 5vw, 72px);
+      line-height: 1.13;
+    }
+
     .btn-game {
       position: relative;
       color: var(--ink);
@@ -1332,8 +1350,7 @@
       }
 
       .hero-media {
-        min-height: 320px;
-        order: -1;
+        min-height: 0;
       }
 
       .lingbao-stage {
@@ -1729,6 +1746,14 @@
     }
 
     @media (max-width: 767px) {
+      .hero { padding-top: 30px; }
+      .hero-shell { gap: 18px; }
+      .hero-content { padding: 0; }
+      .hero-actions { margin-top: 20px; }
+      .hero-actions .btn-primary { min-width: 0; }
+      .hero-copy { margin-top: 12px; }
+      .lingbao-stage { width: min(160px, 48%); }
+
       .topbar {
         position: sticky;
         top: 0;
@@ -1782,25 +1807,17 @@
     <section class="hero" aria-labelledby="hero-title">
       <div class="hero-shell">
       <div class="hero-content">
-        <div class="eyebrow">AI 英语口说</div>
         <h1 id="hero-title">Linglish</h1>
-        <p class="hero-copy">
-          面向中文母语者的沉浸式英语训练系统：先免注册练 3 句真实英语，体验「听原声 → 跟读输出 → AI 反馈」。
-          从第一句开始，为会议、面试、旅行和真实对话积累开口的信心。
-        </p>
-        <div class="hero-route" aria-label="开始路径">
-          <span>免注册开始</span>
-          <span>跟读 3 句</span>
-          <span>查看 AI 反馈</span>
-        </div>
+        <p class="hero-copy">今天先开口说 3 句英语。听一句，跟读一句，练完还可以加练两句。</p>
         <div class="hero-actions">
           <button class="btn btn-primary" id="btn-start" type="button" data-track="hero_start_first_lesson">免注册练 3 句</button>
           <a class="btn btn-secondary" href="/download" data-track="hero_app_download">下载安卓 App</a>
-          <a class="btn btn-game" href="/game.html" data-track="hero_game_entry">🎮 闯关词汇游戏<span class="btn-game-badge">NEW</span></a>
-          <a class="btn btn-secondary" href="#daily-preview" data-track="hero_preview">查看一天怎么练</a>
-          <a class="btn btn-secondary" href="./pricing.html?from=landing_hero&intent=team#team-demo" data-track="hero_team_demo">团队/学校试用</a>
         </div>
-        <div class="hero-proof">适合已经学过多年英语、能看懂但开口卡住的学习者；也适合老师、训练营和企业团队统一布置输出训练。</div>
+        <div class="hero-links">
+          <a href="/game.html" data-track="hero_game_entry">玩词汇闯关</a>
+          <a href="#daily-preview" data-track="hero_preview">预览训练</a>
+          <a href="./pricing.html?from=landing_hero&intent=team#team-demo" data-track="hero_team_demo">团队试用</a>
+        </div>
       </div>
       <div class="hero-media">
         <div class="hero-lingbao" id="landing-lingbao">
@@ -2291,8 +2308,7 @@
     }
 
     function landingStarterHref(source) {
-      const page = isMobile() ? 'mobile-today.html' : 'today.html';
-      return `${page}?from=${encodeURIComponent(source)}&starter=1`;
+      return `./today.html?from=${encodeURIComponent(source)}&starter=1`;
     }
 
     function startLandingFirstLesson(event, source) {

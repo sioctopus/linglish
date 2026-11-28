@@ -135,6 +135,7 @@ for (const action of ['login', 'register', 'guest']) {
         page.nodes.get(`${action}-account`).value = 'fixture@example.invalid';
         page.nodes.get(`${action}-password`).value = 'fixture-password';
         if (action === 'register') {
+          await page.nodes.get('register-tab').click();
           page.nodes.get('register-confirm-password').value = 'fixture-password';
           page.nodes.get('agree-terms').checked = true;
         }
