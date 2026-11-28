@@ -85,3 +85,15 @@ test('fallback creates a visitor id when crypto is unavailable and Math.random r
 
   assert.equal(result.status, 0, result.error?.message || result.stderr.toString());
 });
+
+test('visitor storage and generation have one owner across browser code', () => {
+  const frontend = path.resolve(__dirname, '../../frontend');
+  const owner = path.join('js', 'visitor-context.js');
+  const vendor = path.join('js', 'vendor') + path.sep;
+  for (const file of fs.readdirSync(frontend, { recursive: true })) {
+    if (file === owner || file.startsWith(vendor) || !/\.(?:html|js|mjs)$/.test(file)) continue;
+    const filePath = path.join(frontend, file);
+    const source = fs.readFileSync(filePath, 'utf8');
+    assert.doesNotMatch(source, /linglish_visitor_id|llv_/, `${file} must use the browser visitor context`);
+  }
+});

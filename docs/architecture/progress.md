@@ -31,3 +31,9 @@ The backend suite passed 1,507 tests with 36 skipped. All 45 browser checks pass
 Both auth layouts now use the same active form and submit lock, restored history behavior, next-destination parser, profile reader and account payload builder. Both send the existing visitor ID through the canonical visitor context. Rejected next destinations no longer set auth event destination or source. Unavailable visitor storage uses the existing anonymous-event policy.
 
 Backend verification passed 1,512 tests with 36 environment-dependent skips. All 45 browser checks passed, including duplicate registration, existing-account recovery and return to the same starter lesson on both layouts. The session owner and credential read/write audit are the next auth slice.
+
+## Batch 5. Browser visitor identity
+
+Unified the remaining web generators under `js/visitor-context.js`. Removed the unloaded acquisition module, its conditional caller and tests, and a private first-lesson guest-session writer with no caller. Bumped the existing versioned asset references for first-lesson entry and mobile Today. Added a browser-wide owner check and extended mobile/desktop funnel tests to check both levels of the visitor field and campaign continuity. The fixture captures the anonymous landing beacon as well as fetch requests.
+
+The backend suite passed 1,510 tests with 36 environment-dependent skips. The lower total reflects removal of three tests for the unloaded acquisition module and addition of one owner check. The browser suite passed all 45 checks. Next, verify the synchronous startup and async refresh callers of `AuthManager` before unifying access credential storage. The manager is referenced by about 90 HTML assets, including preloads, so any runtime edit warrants checking immutable asset version coverage.

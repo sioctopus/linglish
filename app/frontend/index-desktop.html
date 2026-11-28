@@ -6928,6 +6928,7 @@
     </div>
   </div>
 
+  <script src="./js/visitor-context.js?v=1"></script>
   <script src="./js/auth-manager.js?v=2026103101"></script>
   <script src="./js/oauth-bootstrap.js?v=2026103001"></script>
   <script>
@@ -7431,26 +7432,9 @@
       }
     }
 
-    function getVisitorId() {
-      const key = 'linglish_visitor_id';
-      try {
-        let visitorId = localStorage.getItem(key);
-        if (!visitorId) {
-          const random = (window.crypto && window.crypto.randomUUID)
-            ? window.crypto.randomUUID().replace(/-/g, '')
-            : `${Date.now()}_${Math.random().toString(36).slice(2)}`;
-          visitorId = `llv_${random}`.slice(0, 68);
-          localStorage.setItem(key, visitorId);
-        }
-        return visitorId;
-      } catch (_) {
-        return null;
-      }
-    }
-
     async function trackEvent(name, properties = {}) {
       const token = getTrackingToken();
-      const visitorId = getVisitorId();
+      const visitorId = window.LinglishVisitor?.getId() ?? null;
       const isGuest = (() => {
         try { return localStorage.getItem('is_guest') === 'true'; } catch (_) { return false; }
       })();

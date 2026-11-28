@@ -41,3 +41,13 @@ Mobile and desktop auth pages independently implemented the submit lock, active 
 The shared `js/auth-page.js` controller owns the selected form and pending state. Each page supplies its controls and renders its own form and labels. The module assembles the same email/phone and onboarding payload on both pages. Completion and tracking resolve the current `next` against one local destination policy. Auth page loops, external destinations and ambiguous paths are treated as missing. The configured fallback and source still apply. Both pages read the visitor identity through `js/visitor-context.js`. Existing valid visitor IDs remain in place. A browser that cannot persist a visitor ID emits an anonymous event with no visitor ID.
 
 Tests exercise history restoration, submission blocking, recovered account login, origin and path validation, payload compatibility and the established visitor link. Returning mobile and desktop users still get their existing navigation and session setup.
+
+## 005. Browser visitor identity has one owner
+
+**Status:** Implemented.
+
+The visitor context already validates, stores and decorates a browser's visitor ID. Several pages and first-lesson entry also generated the same value independently. We considered retaining a generator behind each page's fallback and making the visitor context the owner for all callers. The latter removes competing writers and applies one storage-failure policy, while preserving each event's endpoint, payload shape and timing.
+
+Routing, landing, home, pricing, onboarding, mobile Today and first-lesson entry now use the visitor context. It keeps every stored ID that matches the established server format. Invalid stored values can be replaced. Inaccessible or failed writes yield no visitor ID. Pricing lead submissions continue to accept that optional field.
+
+Repository and history searches found no page or extension loading the old acquisition script. Its only application reference was a conditional first-lesson hook. Both were removed. Live first-lesson events still carry source, URL campaign and landing path. A browser fixture exercises one visitor ID through router, landing, first-lesson entry, practice and authentication. A source-level gate checks that browser code outside the visitor context does not implement the storage key or the ID format.

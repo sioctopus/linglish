@@ -27,7 +27,6 @@
     onboardingGoal: 'linglish_onboarding_goal',
     onboardingMinutes: 'linglish_onboarding_daily_minutes',
     pendingProfileSync: 'linglish_onboarding_pending_profile_sync',
-    visitorId: 'linglish_visitor_id',
   };
 
   const DAILY_SENTENCE_TARGET = 5;
@@ -291,21 +290,6 @@
     return token ? { 'Authorization': `Bearer ${token}` } : {};
   }
 
-  function getVisitorId() {
-    try {
-      const existing = localStorage.getItem(STORAGE.visitorId);
-      if (/^llv_[a-zA-Z0-9_-]{12,64}$/.test(existing || '')) return existing;
-      const random = window.crypto?.getRandomValues
-        ? Array.from(window.crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
-        : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 14)}`;
-      const visitorId = `llv_${random}`.slice(0, 68);
-      localStorage.setItem(STORAGE.visitorId, visitorId);
-      return visitorId;
-    } catch (_) {
-      return null;
-    }
-  }
-
   async function fetchJson(path, token) {
     const res = await fetch(`${API_BASE}${path}`, { headers: headers(token) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -315,7 +299,7 @@
   function postEvent(token, eventName, properties = {}) {
     if (!token) return;
     try {
-      const visitorId = getVisitorId();
+      const visitorId = window.LinglishVisitor?.getId() ?? null;
       fetch(`${API_BASE}/events`, {
         method: 'POST',
         headers: {
@@ -1340,7 +1324,7 @@
         userId: currentUser?.id || currentUser?.user_id, token: currentToken,
         isGuest: Boolean(currentUser?.is_guest || currentUser?.isGuest || currentUser?.guest_id || currentUser?.guestId
           || (!currentUser && (localStorage.getItem('is_guest') === 'true' || sessionStorage.getItem('is_guest') === 'true'))),
-        visitorId: getVisitorId(),
+        visitorId: window.LinglishVisitor?.getId() ?? null,
       }),
       mobile: true, emit: (name, properties) => postEvent(currentToken, name, properties),
     });

@@ -538,6 +538,7 @@
     </div>
   </div>
 
+  <script src="./js/visitor-context.js?v=1"></script>
   <script src="./js/auth-manager.js?v=2026103101"></script>
 <script src="./js/nav-back.js?v=1"></script>
   <script src="./js/oauth-bootstrap.js?v=2026103001"></script>
@@ -558,7 +559,6 @@
     const loginSaveBtn = document.getElementById('loginSaveBtn');
     let currentStep = 0;
     let resultViewTracked = false;
-    const VISITOR_ID_KEY = 'linglish_visitor_id';
     const PENDING_PROFILE_SYNC_KEY = 'linglish_onboarding_pending_profile_sync';
 
     const stepMeta = [
@@ -639,25 +639,9 @@
       }
     }
 
-    function getVisitorId() {
-      try {
-        let visitorId = localStorage.getItem(VISITOR_ID_KEY);
-        if (!visitorId) {
-          const random = (window.crypto && window.crypto.randomUUID)
-            ? window.crypto.randomUUID().replace(/-/g, '')
-            : `${Date.now()}_${Math.random().toString(36).slice(2)}`;
-          visitorId = `llv_${random}`.slice(0, 68);
-          localStorage.setItem(VISITOR_ID_KEY, visitorId);
-        }
-        return visitorId;
-      } catch (_) {
-        return null;
-      }
-    }
-
     function postEvent(name, properties = {}) {
       const token = getToken();
-      const visitorId = getVisitorId();
+      const visitorId = window.LinglishVisitor?.getId() ?? null;
       const endpoint = token ? '/events' : '/track/event';
       const headers = { 'Content-Type': 'application/json' };
       if (token) headers.Authorization = `Bearer ${token}`;

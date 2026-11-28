@@ -2176,9 +2176,8 @@
 
   <script src="./js/visitor-context.js?v=1"></script>
   <script src="./js/auth-manager.js?v=2026103101"></script>
-  <script src="./js/first-lesson-entry.js?v=2026103001"></script>
+  <script src="./js/first-lesson-entry.js?v=2026112701"></script>
   <script>
-    const VISITOR_ID_KEY = 'linglish_visitor_id';
     const landingParams = new URLSearchParams(window.location.search || '');
     const landingSource = landingParams.get('from') || landingParams.get('source') || 'direct';
     const landingIntent = landingParams.get('intent') || null;
@@ -2200,21 +2199,6 @@
       return null;
     }
 
-    function getVisitorId() {
-      try {
-        const existing = localStorage.getItem(VISITOR_ID_KEY);
-        if (existing) return existing;
-        const random = window.crypto && crypto.getRandomValues
-          ? Array.from(crypto.getRandomValues(new Uint8Array(12))).map(n => n.toString(16).padStart(2, '0')).join('')
-          : Math.random().toString(36).slice(2) + Date.now().toString(36);
-        const visitorId = `llv_${random}`;
-        localStorage.setItem(VISITOR_ID_KEY, visitorId);
-        return visitorId;
-      } catch (_) {
-        return null;
-      }
-    }
-
     function trackingHeaders() {
       const headers = { 'Content-Type': 'application/json' };
       const token = readToken();
@@ -2225,7 +2209,7 @@
     function trackingContext(extra = {}) {
       return {
         page: 'landing',
-        visitor_id: getVisitorId(),
+        visitor_id: window.LinglishVisitor?.getId() ?? null,
         source: landingSource,
         intent: landingIntent,
         path: window.location.pathname,
@@ -2254,7 +2238,7 @@
     function postLandingClick(name, extra = {}) {
       postTracking('/track/event', {
         event_name: 'click',
-        visitor_id: getVisitorId(),
+        visitor_id: window.LinglishVisitor?.getId() ?? null,
         properties: trackingContext({ name, ...extra }),
       });
     }
@@ -2262,7 +2246,7 @@
     function trackPageVisit() {
       postTracking('/track/page-visit', {
         page: 'landing',
-        visitor_id: getVisitorId(),
+        visitor_id: window.LinglishVisitor?.getId() ?? null,
         properties: trackingContext(),
       });
     }

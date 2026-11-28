@@ -45,7 +45,7 @@ flowchart LR
 | Starter session | `js/starter-sentence.js` owns the daily local counter and sentence sequence. `today.html` binds UI and speech recognition. | Progress carries across same-browser login. Analytics distinguish self-report and speech recognition. |
 | Native study progress | `app/mobile/src/services/repository.ts` stores local progress. Course catalog and session models are in `content` and `core`. | Saved words and review can sync with backend. The current on-device progress contract remains local. |
 | Review scheduling | Backend vocabulary routes reach both legacy scheduling and SM-2 through `srs-bridge.js`. Native also shows locally cached due dates. | Review rows, due times and explicit `SRS_ENGINE` deployment configuration need compatibility evidence before consolidation. |
-| Analytics | Backend event persistence with first-party web visitor context and account IDs where available. | Public event acceptance is allowlisted. Events, local browser progress and native progress carry different coverage. |
+| Analytics | `js/visitor-context.js` owns visitor identity across the web. The backend persists allowlisted web events with visitor and account IDs where available. | Pages own event names and properties. Browser, server and native-local activity have different coverage. |
 | Configuration and presentation | Backend environment variables, `config/ai-config.js`, `config/performance.js` and the generated browser `/env.js`. Native has Expo config and its own theme. | Secrets are server-only. Browser/native themes and breakpoint rules each have runtime constraints. |
 
 ## Dependency and technology inventory

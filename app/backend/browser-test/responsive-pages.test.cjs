@@ -263,15 +263,21 @@ for (const [width, height] of [[360, 640], [1280, 800]]) {
         await hold;
         return route.fulfill({ status: 409, json: { message: 'EMAIL_ALREADY_EXISTS' } });
       }
+      if (['/track/event', '/track/page-visit'].includes(url.pathname)) {
+        events.push(request.postDataJSON());
+        return route.fulfill({ json: { ok: true } });
+      }
       if (['fetch', 'xhr'].includes(request.resourceType()) && !/\.(js|json|html)$/.test(url.pathname)) {
-        if (url.pathname === '/track/event') events.push(request.postDataJSON());
         return route.fulfill({ json: { items: [] } });
       }
       return route.continue();
     });
     const page = await context.newPage();
     page.setDefaultTimeout(5000);
-    await page.goto(origin + '/landing.html');
+    await page.goto(origin + '/router.html?utm_campaign=fixture_campaign');
+    await page.waitForURL('**/landing.html?utm_campaign=fixture_campaign');
+    const visitorId = await page.evaluate(() => window.LinglishVisitor.getId());
+    assert.match(visitorId, /^llv_[a-zA-Z0-9_-]{12,64}$/);
     const primary = page.locator('#btn-start');
     const rect = await primary.boundingBox();
     assert.ok(rect && rect.y >= 0 && rect.y + rect.height <= height);
@@ -318,6 +324,18 @@ for (const [width, height] of [[360, 640], [1280, 800]]) {
     assert.deepEqual(events.filter(e => e.event_name === 'starter_sentence_practised').map(e => e.properties.sentence_number), [1, 2, 3]);
     assert.ok(events.some(e => e.event_name === 'auth_submit_error' && e.properties.auth_mode === 'register'));
     assert.equal(events.filter(e => e.event_name === 'starter_practice_view').length, 1);
+    const funnel = {
+      router_redirect: events.find(e => e.event_name === 'router_redirect'),
+      landing_visit: events.find(e => e.page === 'landing' && !e.event_name),
+      first_lesson_entry_click: events.find(e => e.event_name === 'first_lesson_entry_click'),
+      starter_practice_view: events.find(e => e.event_name === 'starter_practice_view'),
+      auth_page_view: events.find(e => e.event_name === 'auth_page_view'),
+    };
+    for (const [step, event] of Object.entries(funnel)) {
+      assert.equal(event?.visitor_id, visitorId, step);
+      assert.equal(event?.properties.visitor_id, visitorId, step);
+    }
+    assert.equal(funnel.first_lesson_entry_click.properties.campaign, 'fixture_campaign');
     await page.locator('#login-password').fill('fixture-password');
     await page.locator('#login-submit').click();
     await page.waitForURL('**/today.html?from=starter_continue&starter=1');

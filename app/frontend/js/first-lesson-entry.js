@@ -5,15 +5,10 @@
 })(typeof window !== 'undefined' ? window : null, function () {
   'use strict';
 
-  const VISITOR_ID_KEY = 'linglish_visitor_id';
   const TOKEN_KEYS = ['linglish_token', 'authToken'];
 
   function safeGet(storage, key) {
     try { return storage && storage.getItem(key); } catch (_) { return null; }
-  }
-
-  function safeSet(storage, key, value) {
-    try { if (storage) storage.setItem(key, value); } catch (_) { }
   }
 
   function compact(value, fallback) {
@@ -77,41 +72,6 @@
         try { if (storage) storage.removeItem(key); } catch (_) { }
       }
     }
-  }
-
-  function createVisitorId(environment) {
-    try {
-      const shared = environment.LinglishVisitor && environment.LinglishVisitor.getId
-        ? environment.LinglishVisitor.getId()
-        : null;
-      if (shared) return shared;
-    } catch (_) { }
-    const existing = safeGet(environment.localStorage, VISITOR_ID_KEY);
-    if (existing) return existing;
-    let random = '';
-    try {
-      if (environment.crypto && typeof environment.crypto.randomUUID === 'function') {
-        random = environment.crypto.randomUUID();
-      }
-    } catch (_) { }
-    if (!random) random = `${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
-    const visitorId = `llv_${random}`;
-    safeSet(environment.localStorage, VISITOR_ID_KEY, visitorId);
-    return visitorId;
-  }
-
-  async function saveGuestSession(environment, payload) {
-    const data = payload || {};
-    const token = data.access_token || data.token || data.accessToken;
-    if (!token) throw new Error('GUEST_TOKEN_MISSING');
-    if (environment.AuthManager && typeof environment.AuthManager.setToken === 'function') {
-      await environment.AuthManager.setToken(token, true);
-    }
-    safeSet(environment.localStorage, 'linglish_token', token);
-    safeSet(environment.localStorage, 'authToken', token);
-    safeSet(environment.localStorage, 'is_guest', 'true');
-    safeSet(environment.localStorage, 'guest_id', data.guest_id || '');
-    return token;
   }
 
   function extractItems(payload) {
@@ -181,25 +141,20 @@
     if (!environment) throw new Error('WINDOW_ENVIRONMENT_REQUIRED');
     let inFlight = null;
 
-    function acquisitionContext() {
-      let captured = null;
-      try {
-        captured = environment.LinglishAcquisition && environment.LinglishAcquisition.capture
-          ? environment.LinglishAcquisition.capture()
-          : null;
-      } catch (_) { }
-      const params = new URLSearchParams(environment.location && environment.location.search || '');
-      return Object.assign({}, captured || {}, {
-        visitor_id: createVisitorId(environment),
-        source: captured && captured.first_source || params.get('utm_source') || params.get('from') || 'direct',
-        campaign: captured && captured.first_campaign || params.get('utm_campaign') || null,
-        landing_path: captured && captured.first_landing_path || environment.location && environment.location.pathname || '/',
-      });
+    function eventContext() {
+      const location = environment.location || {};
+      const params = new URLSearchParams(location.search || '');
+      return {
+        visitor_id: environment.LinglishVisitor?.getId() ?? null,
+        source: params.get('utm_source') || params.get('from') || 'direct',
+        campaign: params.get('utm_campaign') || null,
+        landing_path: location.pathname || '/',
+      };
     }
 
     function postEvent(eventName, properties) {
       if (typeof environment.fetch !== 'function') return;
-      const context = acquisitionContext();
+      const context = eventContext();
       const token = readUsableToken(environment);
       const headers = { 'Content-Type': 'application/json' };
       if (token) headers.Authorization = `Bearer ${token}`;
@@ -279,7 +234,6 @@
       const trigger = config.trigger || null;
       setTriggerState(trigger, 'loading');
       inFlight = (async function () {
-        const context = acquisitionContext();
         const source = compact(config.source, 'landing_first_lesson');
         postEvent('first_lesson_entry_click', { source });
         try {
