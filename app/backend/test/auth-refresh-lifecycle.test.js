@@ -17,13 +17,15 @@ function harness(options = {}) {
   let now = 1_800_000_000_000;
   let blocked = Boolean(options.blocked);
   const local = storage(options.initial || {});
-  const session = storage();
+  const session = storage(options.initialSession || {});
   const requests = [];
   const sandbox = {
     Headers, Uint8Array, atob, Promise, URL,
     location: { href: 'https://linglish.example/today.html' },
     Date: class extends Date { static now() { return now; } },
-    navigator: { cookieEnabled: false }, document: { cookie: '' },
+    navigator: { cookieEnabled: Boolean(options.cookieStore) },
+    document: options.cookieStore || { cookie: '' },
+    XMLHttpRequest: options.XMLHttpRequest,
     console: { log() {}, warn() {}, error() {} },
     fetch: async (url, init) => {
       requests.push({ url, init });
@@ -36,8 +38,79 @@ function harness(options = {}) {
   sandbox.window = sandbox;
   const context = vm.createContext(sandbox);
   vm.runInContext(source, context);
-  return { manager: sandbox.AuthManager, sandbox, context, requests, advance(ms) { now += ms; }, block() { blocked = true; }, initialToken: jwt(1_800_003_600) };
+  return {
+    manager: sandbox.AuthManager, sandbox, context, requests, local, session,
+    advance(ms) { now += ms; }, block() { blocked = true; }, initialToken: jwt(1_800_003_600),
+  };
 }
+
+test('browser access reads retain tier and alias precedence while cleaning expired copies', async () => {
+  const persisted = jwt(1_800_003_600);
+  const localAlias = jwt(1_800_009_100);
+  const sessionToken = jwt(1_800_009_200);
+  const h = harness({
+    initial: { authToken: persisted, linglish_token: localAlias },
+    initialSession: { linglish_token: sessionToken },
+  });
+  assert.equal(await h.manager.ready, persisted);
+  assert.equal(h.manager.getToken(), persisted);
+  h.advance(3_700_000);
+  assert.equal(h.manager.getToken(), sessionToken);
+  assert.equal(h.local.getItem('authToken'), null);
+  assert.equal(h.local.getItem('linglish_token'), null);
+  assert.equal(h.session.getItem('linglish_token'), sessionToken);
+});
+
+test('blocking startup refresh writes both access aliases using the existing session tier', async () => {
+  const renewed = jwt(1_800_007_200);
+  const calls = [];
+  class StartupRefresh {
+    open(method, url, async) { this.request = { method, url, async, headers: {} }; }
+    setRequestHeader(key, value) { this.request.headers[key] = value; }
+    send(body) {
+      calls.push({ ...this.request, body: JSON.parse(body) });
+      this.status = 200;
+      this.responseText = JSON.stringify({ access_token: renewed, refresh_token: 'rotated-refresh' });
+    }
+  }
+  const h = harness({
+    initialSession: { linglish_token: jwt(1_800_000_100), linglish_refresh_token: 'startup-refresh' },
+    XMLHttpRequest: StartupRefresh,
+  });
+  assert.equal(h.manager.getToken(), renewed, 'the initial token is synchronously available to inline consumers');
+  assert.equal(await h.manager.ready, renewed);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].async, false);
+  assert.equal(calls[0].url, '/auth/refresh');
+  assert.equal(calls[0].headers['X-Linglish-Device'], calls[0].body.device_id);
+  assert.equal(calls[0].body.refresh_token, 'startup-refresh');
+  assert.equal(h.requests.length, 0, 'startup refresh uses the synchronous transport without media teardown');
+  assert.equal(h.session.getItem('authToken'), renewed);
+  assert.equal(h.session.getItem('linglish_token'), renewed);
+  assert.equal(h.session.getItem('linglish_refresh_token'), 'rotated-refresh');
+  assert.equal(h.local.getItem('authToken'), null);
+});
+
+test('cookie fallback writes, reads and removes both access aliases when web storage is blocked', async () => {
+  const cookies = new Map();
+  const cookieStore = {
+    get cookie() { return [...cookies].map(([key, value]) => key + '=' + value).join('; '); },
+    set cookie(value) {
+      const [pair] = value.split(';');
+      const [key, content] = pair.split('=');
+      if (/expires=Thu, 01 Jan 1970/i.test(value)) cookies.delete(key);
+      else cookies.set(key, content);
+    },
+  };
+  const h = harness({ blocked: true, cookieStore });
+  await h.manager.setToken(h.initialToken, true);
+  assert.equal(cookies.get('authToken'), h.initialToken);
+  assert.equal(cookies.get('linglish_token'), h.initialToken);
+  assert.equal(h.manager.getToken(), h.initialToken);
+  await h.manager.clearToken({ skipRevoke: true, skipMediaSession: true });
+  assert.equal(h.manager.getToken(), null);
+  assert.equal(cookies.size, 1, 'the version marker remains separate from credential storage');
+});
 
 test('a completed session check releases its tracked promise so a later expiry refreshes', async () => {
   const h = harness({ initial: { authToken: jwt(1_800_003_600), linglish_refresh_token: 'initial-refresh' } });

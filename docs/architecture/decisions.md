@@ -51,3 +51,13 @@ The visitor context already validates, stores and decorates a browser's visitor 
 Routing, landing, home, pricing, onboarding, mobile Today and first-lesson entry now use the visitor context. It keeps every stored ID that matches the established server format. Invalid stored values can be replaced. Inaccessible or failed writes yield no visitor ID. Pricing lead submissions continue to accept that optional field.
 
 Repository and history searches found no page or extension loading the old acquisition script. Its only application reference was a conditional first-lesson hook. Both were removed. Live first-lesson events still carry source, URL campaign and landing path. A browser fixture exercises one visitor ID through router, landing, first-lesson entry, practice and authentication. A source-level gate checks that browser code outside the visitor context does not implement the storage key or the ID format.
+
+## 006. The access manager owns browser credential tiers
+
+**Status:** Implemented in the manager.
+
+Access data used two writers, two readers and separate clear paths. We considered routing startup through async login and retaining the synchronous write with shared tier policy. Script consumers can read the result immediately after the manager script, so blocking refresh continues to use a synchronous write. Login and async rotation retain the account-change and media-session ordering in `setToken`.
+
+Both call the same private writer. Reads and deletes share the same enabled tiers and access aliases. Existing local, session, cookie and memory ordering, remember behavior and expiration handling are covered by tests. Both alias names still have real consumers and are part of the stored compatibility format. Refresh and device records have different lifetimes and retain their own policies. The old public storage-only method had one internal caller and was removed.
+
+All script and preload references to the manager share a new immutable revision. Tests enforce revision consistency and exercise startup, ordinary rotation, inaccessible storage and account switching.

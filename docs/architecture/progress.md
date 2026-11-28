@@ -37,3 +37,9 @@ Backend verification passed 1,512 tests with 36 environment-dependent skips. All
 Unified the remaining web generators under `js/visitor-context.js`. Removed the unloaded acquisition module, its conditional caller and tests, and a private first-lesson guest-session writer with no caller. Bumped the existing versioned asset references for first-lesson entry and mobile Today. Added a browser-wide owner check and extended mobile/desktop funnel tests to check both levels of the visitor field and campaign continuity. The fixture captures the anonymous landing beacon as well as fetch requests.
 
 The backend suite passed 1,510 tests with 36 environment-dependent skips. The lower total reflects removal of three tests for the unloaded acquisition module and addition of one owner check. The browser suite passed all 45 checks. Next, verify the synchronous startup and async refresh callers of `AuthManager` before unifying access credential storage. The manager is referenced by about 90 HTML assets, including preloads, so any runtime edit warrants checking immutable asset version coverage.
+
+## Batch 6. Central browser credential tiers
+
+Unified access alias, tier, read, write and removal policy inside `AuthManager`. Blocking startup and asynchronous login now use the same private writer. Startup remains synchronous. Account switches still clear the media session before accepting the next token. The new tests exercised the previous manager as a characterization baseline and passed with the consolidated manager. The revision check covers 89 script and preload references in 87 HTML files.
+
+The backend suite passed 1,514 tests with 36 skipped, and all 45 browser checks passed. The next slice is consumer ownership. The mobile account adapter duplicates the credential read and sign-out, and mobile vocabulary copies session-scoped credentials into persistent storage.

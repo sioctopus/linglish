@@ -50,3 +50,19 @@ test('reader script preloading and execution use the same corrected URL', () => 
   assert.ok(preload);
   assert.equal(preload, script);
 });
+
+test('all AuthManager preloads and scripts use a single revision newer than the old runtime', () => {
+  const revisions = new Set();
+  for (const file of htmlFiles(frontend)) {
+    const source = fs.readFileSync(file, 'utf8');
+    for (const match of source.matchAll(/\b(?:src|href)=["']([^"']+)["']/g)) {
+      const url = new URL(match[1], 'https://app.example.test/' + path.relative(frontend, file).split(path.sep).join('/'));
+      if (url.origin !== 'https://app.example.test' || url.pathname !== '/js/auth-manager.js') continue;
+      const revision = url.searchParams.get('v');
+      assert.ok(/^\d{10}$/.test(revision || '') && Number(revision) > 2026103101,
+        path.relative(frontend, file) + ' must expire cached access storage code');
+      revisions.add(revision);
+    }
+  }
+  assert.equal(revisions.size, 1);
+});

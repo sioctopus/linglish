@@ -59,9 +59,9 @@
         removeItem: function (k) { delete this._data[k]; }
     };
 
-    let useLocalStorage = isStorageAvailable('localStorage');
-    let useSessionStorage = isStorageAvailable('sessionStorage');
-    let useCookies = navigator.cookieEnabled;
+    const useLocalStorage = isStorageAvailable('localStorage');
+    const useSessionStorage = isStorageAvailable('sessionStorage');
+    const useCookies = navigator.cookieEnabled;
     let mediaClearPromise = null;
     let refreshInFlight = null;
     let refreshPersistent = true;
@@ -84,21 +84,6 @@
         });
         mediaClearPromise = tracked;
         return tracked;
-    }
-
-    function clearStoredTokens() {
-        if (useLocalStorage) {
-            try { localStorage.removeItem('authToken'); localStorage.removeItem('linglish_token'); } catch (e) { }
-        }
-        if (useSessionStorage) {
-            try { sessionStorage.removeItem('authToken'); sessionStorage.removeItem('linglish_token'); } catch (e) { }
-        }
-        if (useCookies) {
-            CookieStore.removeItem('authToken');
-            CookieStore.removeItem('linglish_token');
-        }
-        MemoryStore.removeItem('authToken');
-        MemoryStore.removeItem('linglish_token');
     }
 
     function storageGet(type, key) {
@@ -147,16 +132,69 @@
         return payload.exp - Math.floor(Date.now() / 1000);
     }
 
+    // Old clients read both aliases. This ordering is shared by startup,
+    // normal reads, account switching and logout.
+    const ACCESS_KEYS = ['authToken', 'linglish_token'];
+
+    function webAccessStore(name, type, remember) {
+        return {
+            name,
+            remember,
+            read: key => storageGet(type, key),
+            write: (key, value) => storageSet(type, key, value),
+            remove: key => storageRemove(type, key),
+        };
+    }
+
+    const accessStores = [
+        useLocalStorage && webAccessStore('local', 'localStorage', true),
+        useSessionStorage && webAccessStore('session', 'sessionStorage', false),
+        useCookies && {
+            name: 'cookie',
+            read: key => CookieStore.getItem(key),
+            write: (key, value, remember) => CookieStore.setItem(key, value, remember ? SESSION_MAX_AGE : null),
+            remove: key => CookieStore.removeItem(key),
+        },
+        {
+            name: 'memory',
+            read: key => MemoryStore.getItem(key),
+            write: (key, value) => { MemoryStore.setItem(key, value); return true; },
+            remove: key => MemoryStore.removeItem(key),
+        },
+    ].filter(Boolean);
+
+    function readStoredAccess(store) {
+        return store.read(ACCESS_KEYS[0]) || store.read(ACCESS_KEYS[1]);
+    }
+
+    function clearAccessStore(store) {
+        for (const key of ACCESS_KEYS) store.remove(key);
+    }
+
+    function clearStoredTokens() {
+        for (const store of accessStores) clearAccessStore(store);
+    }
+
     function readRawAccess() {
-        const tiers = [];
-        if (useLocalStorage) tiers.push(storageGet('localStorage', 'authToken') || storageGet('localStorage', 'linglish_token'));
-        if (useSessionStorage) tiers.push(storageGet('sessionStorage', 'authToken') || storageGet('sessionStorage', 'linglish_token'));
-        if (useCookies) tiers.push(CookieStore.getItem('authToken') || CookieStore.getItem('linglish_token'));
-        tiers.push(MemoryStore.getItem('authToken') || MemoryStore.getItem('linglish_token'));
-        for (let i = 0; i < tiers.length; i += 1) {
-            if (usable(tiers[i])) return tiers[i];
+        for (const store of accessStores) {
+            const token = readStoredAccess(store);
+            if (usable(token)) return token;
         }
         return null;
+    }
+
+    function persistAccess(token, remember) {
+        const refresh = readRefresh();
+        if (refresh) writeRefresh(refresh, Boolean(remember));
+        for (const store of accessStores) {
+            if (store.remember !== undefined && store.remember !== Boolean(remember)) continue;
+            try {
+                if (ACCESS_KEYS.every(key => store.write(key, token, remember))) return true;
+            } catch (error) {
+                console.warn('[AuthManager] Access storage failed in ' + store.name, error.message);
+            }
+        }
+        return false;
     }
 
     function writeRefresh(token, remember) {
@@ -269,60 +307,7 @@
                 await mediaClearPromise;
             }
 
-            const refresh = readRefresh();
-            if (refresh) writeRefresh(refresh, !!remember);
-
-            if (remember && useLocalStorage) {
-                try {
-                    localStorage.setItem('authToken', token);
-                    localStorage.setItem('linglish_token', token);
-                    return true;
-                } catch (e) {
-                    console.warn('[AuthManager] localStorage failed:', e.message);
-                }
-            } else if (!remember && useSessionStorage) {
-                try {
-                    sessionStorage.setItem('authToken', token);
-                    sessionStorage.setItem('linglish_token', token);
-                    return true;
-                } catch (e) {
-                    console.warn('[AuthManager] sessionStorage failed:', e.message);
-                }
-            }
-
-            if (useCookies) {
-                try {
-                    const expires = remember ? SESSION_MAX_AGE : null;
-                    CookieStore.setItem('authToken', token, expires);
-                    CookieStore.setItem('linglish_token', token, expires);
-                    return true;
-                } catch (e) {
-                    console.warn('[AuthManager] Cookie storage failed:', e.message);
-                }
-            }
-
-            MemoryStore.setItem('authToken', token);
-            MemoryStore.setItem('linglish_token', token);
-            return true;
-        },
-
-        storeAccess: function (token, remember) {
-            if (!token) return false;
-            const refresh = readRefresh();
-            if (refresh) writeRefresh(refresh, !!remember);
-            if (remember && useLocalStorage && storageSet('localStorage', 'authToken', token) && storageSet('localStorage', 'linglish_token', token)) {
-                return true;
-            }
-            if (!remember && useSessionStorage && storageSet('sessionStorage', 'authToken', token) && storageSet('sessionStorage', 'linglish_token', token)) {
-                return true;
-            }
-            if (useCookies && CookieStore.setItem('authToken', token, remember ? SESSION_MAX_AGE : null)) {
-                CookieStore.setItem('linglish_token', token, remember ? SESSION_MAX_AGE : null);
-                return true;
-            }
-            MemoryStore.setItem('authToken', token);
-            MemoryStore.setItem('linglish_token', token);
-            return true;
+            return persistAccess(token, remember);
         },
 
         saveLogin: async function (payload, remember) {
@@ -336,26 +321,17 @@
 
         getToken: function () {
             const refresh = readRefresh();
-            const tiers = [
-                { name: 'local', read: function () { return useLocalStorage ? (storageGet('localStorage', 'authToken') || storageGet('localStorage', 'linglish_token')) : null; }, clear: function () { storageRemove('localStorage', 'authToken'); storageRemove('localStorage', 'linglish_token'); } },
-                { name: 'session', read: function () { return useSessionStorage ? (storageGet('sessionStorage', 'authToken') || storageGet('sessionStorage', 'linglish_token')) : null; }, clear: function () { storageRemove('sessionStorage', 'authToken'); storageRemove('sessionStorage', 'linglish_token'); } },
-                { name: 'cookie', read: function () { return useCookies ? (CookieStore.getItem('authToken') || CookieStore.getItem('linglish_token')) : null; }, clear: function () { CookieStore.removeItem('authToken'); CookieStore.removeItem('linglish_token'); } },
-                { name: 'memory', read: function () { return MemoryStore.getItem('authToken') || MemoryStore.getItem('linglish_token'); }, clear: function () { MemoryStore.removeItem('authToken'); MemoryStore.removeItem('linglish_token'); } }
-            ];
-
             let stale = null;
-            for (let i = 0; i < tiers.length; i += 1) {
-                const token = tiers[i].read();
+            for (const store of accessStores) {
+                const token = readStoredAccess(store);
                 if (!usable(token)) continue;
-                const payload = decodeJwtPayload(token);
-                if (!payload) return token;
-                if (typeof payload.exp === 'number' && payload.exp < Math.floor(Date.now() / 1000)) {
+                if (accessExpired(token)) {
                     if (refresh) {
                         stale = stale || token;
                         continue;
                     }
-                    console.warn('[AuthManager] Access credential expired in ' + tiers[i].name + ', removing that copy');
-                    tiers[i].clear();
+                    console.warn('[AuthManager] Access credential expired in ' + store.name + ', removing that copy');
+                    clearAccessStore(store);
                     continue;
                 }
                 return token;
@@ -555,7 +531,7 @@
                 if (data && data.access_token) {
                     if (data.device_id) writeDeviceId(data.device_id);
                     writeRefresh(data.refresh_token || refresh, refreshPersistent);
-                    AuthManager.storeAccess(data.access_token, refreshPersistent);
+                    persistAccess(data.access_token, refreshPersistent);
                     return data.access_token;
                 }
             }
