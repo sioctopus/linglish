@@ -54,8 +54,8 @@ function loadPage(search = '', options = {}) {
       ensureSession: options.ensureSession || (async () => token),
       isTokenExpired: options.isTokenExpired || (() => false),
       async clearToken(settings) { sessionActions.push({ action: 'clear', ...settings }); token = null; },
-      async saveLogin(payload, remember) {
-        sessionActions.push({ action: 'save', remember, refresh: payload.refresh_token });
+      async saveLogin(payload, remember, settings) {
+        sessionActions.push({ action: 'save', remember, refresh: payload.refresh_token, ...settings });
         token = payload.access_token;
         return true;
       },
@@ -188,7 +188,7 @@ test('password login with unavailable local preferences keeps the issued session
   await page.nodes.get('login-form').fire('submit');
   page.flushRedirects();
   assert.deepEqual(page.sessionActions, [
-    { action: 'clear', skipRevoke: true }, { action: 'save', remember: true, refresh: 'fixture-issued-refresh' },
+    { action: 'save', remember: true, refresh: 'fixture-issued-refresh', resetLocal: true },
   ]);
   assert.equal(page.location.href, '/pricing.html');
 });

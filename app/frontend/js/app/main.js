@@ -7,7 +7,7 @@
 console.log('[Main.js] Loading version 20251126010 - API_BASE detection fixed');
 
 import { state, debugLog, API_BASE } from './state.js';
-import { readStoredToken, readStoredEmail, clearAuthSession, persistAuthSession } from './auth.js?v=2026103001';
+import { readStoredToken, readStoredEmail, clearAuthSession, persistAuthSession } from './auth.js?v=2026112711';
 import { apiFetch, recordEvent } from './api.js';
 import { wireShadowing } from './shadow-practice.js';
 import { wireDictogloss } from './dictogloss.js';
@@ -97,10 +97,11 @@ function wireAuthForms() {
         body: JSON.stringify(registerData),
       });
       if (registration?.access_token) {
-        if (state.token && state.token !== registration.access_token) await clearMediaSession();
+        if (!await persistAuthSession(registration.access_token, accountTrimmed, { remember: true, session: registration })) {
+          throw new Error('账号已注册，请重新登录。');
+        }
         state.token = registration.access_token;
         state.userEmail = accountTrimmed;
-        persistAuthSession(state.token, accountTrimmed, { remember: true, session: registration });
         await bootstrapApp();
         showToast('注册成功！今日训练已开启');
         return;
@@ -201,20 +202,13 @@ function wireAuthForms() {
         method: 'POST',
         body: JSON.stringify(loginData),
       });
-      if (state.token && state.token !== tokens.access_token) await clearMediaSession();
+      if (!await persistAuthSession(tokens.access_token, account, { remember: rememberPreference, session: tokens })) {
+        throw new Error('浏览器未能保存登录会话，请重试。');
+      }
       state.token = tokens.access_token;
       state.userEmail = account;
       console.log('[Login] Authentication established:', Boolean(state.token));
       console.log('[Login] API_BASE:', API_BASE);
-
-      persistAuthSession(state.token, account, { remember: rememberPreference, session: tokens });
-      const savedToken = readStoredToken();
-      if (!savedToken) {
-        console.error('[Login] CRITICAL: Token was not saved to storage layers!');
-        alert('Warning: Failed to save login session. Please check browser settings.');
-      } else {
-        console.log('[Login] Stored token into desktop/mobile storage layers successfully');
-      }
 
       await bootstrapApp();
       showToast('Welcome back! Training loop unlocked.');

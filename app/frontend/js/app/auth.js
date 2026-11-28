@@ -8,7 +8,6 @@ import { AUTH_KEYS } from './state.js';
 
 // In-memory fallback when browser storage is blocked (incognito, extensions, etc.)
 const memorySession = {
-  token: null,
   email: null,
 };
 
@@ -27,10 +26,10 @@ export function readStoredToken() {
       localStorage.getItem('linglish_token') ||
       sessionStorage.getItem('authToken') ||
       sessionStorage.getItem('linglish_token')
-    ) || memorySession.token;
+    ) || null;
   } catch (err) {
     console.warn('[Auth] Storage unavailable when reading token:', err?.message || err);
-    return memorySession.token;
+    return null;
   }
 }
 
@@ -67,7 +66,6 @@ export function clearAuthSession() {
     console.warn('[Auth] Storage unavailable when clearing session:', err?.message || err);
   }
 
-  memorySession.token = null;
   memorySession.email = null;
 
   // 清除所有缓存，防止缓存token导致401错误
@@ -90,11 +88,10 @@ export function clearAuthSession() {
  * @param {boolean} options.remember - Whether to persist to localStorage (default: true)
  */
 export async function persistAuthSession(token, email, { remember = true, session = null } = {}) {
-  if (window.AuthManager && session && typeof window.AuthManager.saveLogin === 'function') {
-    await window.AuthManager.saveLogin(session, remember);
-  } else if (window.AuthManager) {
-    await window.AuthManager.setToken(token, remember);
-  }
+  const manager = window.AuthManager;
+  if (!manager) return false;
+  const installed = session ? await manager.saveLogin(session, remember) : await manager.setToken(token, remember);
+  if (!installed) return false;
 
   try {
     // Also try to save email (non-critical)
@@ -107,7 +104,7 @@ export async function persistAuthSession(token, email, { remember = true, sessio
 
   } catch (err) {
     console.warn('[Auth] Storage unavailable when saving session details:', err?.message || err);
-    memorySession.token = token;
     memorySession.email = email;
   }
+  return true;
 }

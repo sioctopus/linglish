@@ -111,13 +111,13 @@ test('logout and account-switch paths clear the media cookie through the shared 
   assert.match(appMain, /catch \(err\)[\s\S]*?clearMediaSession/);
 
   const authPage = read('frontend/mobile-auth.html');
-  assert.match(authPage, /async function installLogin[\s\S]*?await manager\.clearToken\(\{ skipRevoke: true \}\)/);
-  assert.match(authPage, /async function installLogin[\s\S]*?await manager\.saveLogin\(payload, remember\)/);
+  assert.doesNotMatch(read('frontend/desktop-auth.html'), /['"](?:authToken|linglish_token|linglish_refresh_token)['"]/);
+  assert.match(authPage, /async function installLogin[\s\S]*?await manager\.saveLogin\(payload, remember, \{ resetLocal: true \}\)/);
   assert.doesNotMatch(authPage, /['"](?:authToken|linglish_token|linglish_refresh_token)['"]/);
   assert.match(authPage, /async function handleOAuthCallback\(\)[\s\S]*?LinglishOAuthBootstrap\.ready/);
   assert.doesNotMatch(authPage, /location\.hash[\s\S]{0,500}?\.get\(['"]token['"]\)/);
   const oauthBootstrap = read('frontend/js/oauth-bootstrap.js');
-  assert.match(oauthBootstrap, /AuthManager\.setToken\(token, true\)/);
+  assert.match(oauthBootstrap, /AuthManager\?\.saveLogin\(payload, true\)/);
 
   const reader = read('frontend/js/video-reader/main.js');
   assert.match(reader, /await window\.AuthManager\.clearToken\(\)/);

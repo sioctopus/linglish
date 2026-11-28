@@ -409,6 +409,74 @@ for (const [width, height] of [[360, 640], [1280, 800]]) {
   });
 }
 
+test('desktop password login stays on the form when the browser supersedes its installation', { timeout: 15000 }, async (t) => {
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  t.after(() => context.close());
+  await context.addInitScript(() => {
+    let manager;
+    Object.defineProperty(window, 'AuthManager', {
+      get: () => manager,
+      set(value) {
+        manager = value;
+        manager.saveLogin = async () => false;
+      },
+    });
+  });
+  const token = 'eyJhbGciOiJub25lIn0.' + Buffer.from(JSON.stringify({ sub: 7, exp: 4102444800 })).toString('base64url') + '.fixture';
+  const events = [];
+  await context.route('**/*', route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === '/auth/login') return route.fulfill({ json: { access_token: token, refresh_token: 'fixture-refresh' } });
+    if (['/events', '/track/event'].includes(url.pathname)) {
+      events.push(request.postDataJSON());
+      return route.fulfill({ json: { ok: true } });
+    }
+    return route.continue();
+  });
+  const page = await context.newPage();
+  await page.goto(origin + '/desktop-auth.html?next=%2Fpricing.html');
+  await page.locator('#login-account').fill('fixture@example.invalid');
+  await page.locator('#login-password').fill('fixture-password');
+  await page.locator('#login-submit').click();
+  await page.locator('#login-error').waitFor({ state: 'visible', timeout: 2000 });
+  assert.match(await page.locator('#login-error').innerText(), /登录会话/);
+  assert.equal(await page.locator('#login-submit').isEnabled(), true);
+  assert.equal(new URL(page.url()).pathname, '/desktop-auth.html');
+  assert.equal(events.some(event => event.event_name === 'login_success'), false);
+});
+
+test('a rejected OAuth install keeps completed onboarding on the retry screen', { timeout: 15000 }, async (t) => {
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  t.after(() => context.close());
+  await context.addInitScript(() => {
+    localStorage.setItem('linglish_onboarding_done', '1');
+    let manager;
+    Object.defineProperty(window, 'AuthManager', {
+      get: () => manager,
+      set(value) {
+        manager = value;
+        manager.saveLogin = async () => false;
+      },
+    });
+  });
+  await context.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === '/auth/oauth/session') {
+      return route.fulfill({ json: { access_token: 'fixture.access.token', refresh_token: 'fixture-refresh' } });
+    }
+    return route.continue();
+  });
+  const page = await context.newPage();
+  await page.goto(origin + '/welcome.html?oauth=cookie_v1');
+  await page.waitForLoadState('networkidle');
+  assert.equal(new URL(page.url()).pathname, '/welcome.html');
+  await page.getByRole('button', { name: '重试 Google 登录' }).waitFor({ timeout: 2500 });
+  assert.equal(await page.evaluate(() => LinglishOAuthBootstrap.ready.then(result => result.error)), 'OAUTH_SESSION_FAILED');
+});
+
 for (const diagnostic of ['quick-fix.html', 'test-auth.html']) {
   test(`${diagnostic} installs the complete diagnostic sign-in through AuthManager`, { timeout: 15000 }, async (t) => {
     const context = await browser.newContext({ serviceWorkers: 'block' });

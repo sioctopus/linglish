@@ -111,3 +111,11 @@ The combined tree passed 1,540 backend tests with 36 skips and all 50 browser ch
 Confirmed that the global fetch wrapper wrote the refresh credential to persistent storage before a form applied its Remember preference. Migrated both diagnostic login pages to the full session installer. Removed the obsolete Today guest writer and implicit successful-response capture. Auth requests still carry their device header and responses stay available to their callers.
 
 The independent review traced the issued payload through desktop, mobile, modal, legacy app, OAuth and diagnostic forms. The backend suite passed 1,542 tests with 36 skips. All 52 browser checks passed, including both migrated diagnostic pages. Renewals and explicit credential installs still need a shared commit policy when media teardown is pending.
+
+## Batch 16. Explicit sign-in installation and completion
+
+The manager validates each issued access value, clears the previous credentials and commits the new access, refresh and device data after media cleanup. A pending install is rejected after local clearance or an observed replacement from another tab. The mobile password and registration paths now perform the whole transition through one manager call.
+
+Mobile and desktop share submission precedence over cached navigation. The desktop login, desktop modal and compatibility app only continue after a confirmed install. OAuth exchange no longer writes its own fallback access aliases. Independent review identified that returning through the welcome page with previous onboarding state could bypass the OAuth retry screen. A loopback browser test reproduced that redirect and verifies the retry screen now remains visible.
+
+The backend suite passed 1,549 tests with 36 skips, and all 54 browser checks passed. The asset gate verifies 89 manager references and checks the order and versions of the two form-controller and four OAuth loads. Startup and asynchronous renewal, cross-tab media coordination and remaining protected-page credential reads are recorded in the task pool.

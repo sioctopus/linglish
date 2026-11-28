@@ -3,11 +3,12 @@
 
 <head>
   <script src="/env.js"></script>
-  <script src="./js/auth-manager.js?v=2026112710"></script>
+  <script src="./js/auth-manager.js?v=2026112711"></script>
 <script src="./js/nav-back.js?v=1"></script>
   <script src="./js/visitor-context.js?v=1"></script>
-  <script src="./js/auth-page.js?v=2026112701"></script>
-  <script src="./js/oauth-bootstrap.js?v=2026103001"></script>
+  <script src="./js/auth-page.js?v=2026112711"></script>
+  <script src="./guest-check.js?v=2026112708"></script>
+  <script src="./js/oauth-bootstrap.js?v=2026112711"></script>
   <script src="./js/storage-helper.js"></script>
   <script>
     // Filter noisy extension JSON.parse('undefined') errors (does not affect app logic)
@@ -147,14 +148,8 @@
       try {
         const params = new URLSearchParams(window.location.search || '');
         if (params.get('reset_auth') !== '1' && params.get('clear_auth') !== '1') return;
-        localStorage.removeItem('authToken');
-        sessionStorage.removeItem('authToken');
-        localStorage.removeItem('linglish_token');
-        sessionStorage.removeItem('linglish_token');
-        localStorage.removeItem('is_guest');
-        localStorage.removeItem('guest_id');
-        sessionStorage.removeItem('is_guest');
-        sessionStorage.removeItem('guest_id');
+        window.AuthManager?.clearToken({ skipRevoke: true, skipMediaSession: true });
+        window.GuestCheck?.clearGuestFlags();
       } catch (_) { }
     })();
   </script>
@@ -179,7 +174,6 @@
   <link rel="stylesheet" href="./styles/tokens.css?v=3">
   <script src="./i18n.js?v=2026103001"></script>
   <script src="./auth-helpers.js?v=2026112709"></script>
-  <script src="./guest-check.js?v=2026112708"></script>
   <style>
     :root {
       color-scheme: light;
@@ -937,7 +931,7 @@
       }
       wechatLoginBtn.disabled = true;
       wechatLoginBtn.textContent = '正在打开微信扫码…';
-      const token = (window.AuthManager && AuthManager.getToken && AuthManager.getToken()) || null;
+      const token = window.AuthManager?.getToken();
       if (token) {
         try {
           const response = await fetch('/auth/oauth/wechat/start?redirect=' + encodeURIComponent('/index-desktop.html?from=wechat_bind'), {
@@ -1097,11 +1091,7 @@
       try {
         const context = getTrackingContext(getAuthMode());
         const visitorId = window.LinglishVisitor.getId();
-        const token = (window.AuthManager && AuthManager.getToken && AuthManager.getToken())
-          || localStorage.getItem('authToken')
-          || sessionStorage.getItem('authToken')
-          || localStorage.getItem('linglish_token')
-          || sessionStorage.getItem('linglish_token');
+        const token = window.AuthManager?.getToken();
         const headers = { 'Content-Type': 'application/json' };
         if (token) headers.Authorization = `Bearer ${token}`;
         await fetch('/track/event', {
@@ -1124,11 +1114,7 @@
     }
     async function postAuthEvent(eventName, extra = {}) {
       try {
-        const token = (window.AuthManager && AuthManager.getToken && AuthManager.getToken())
-          || localStorage.getItem('authToken')
-          || sessionStorage.getItem('authToken')
-          || localStorage.getItem('linglish_token')
-          || sessionStorage.getItem('linglish_token');
+        const token = window.AuthManager?.getToken();
         if (!token) return;
 
         const context = getTrackingContext(getAuthMode());
@@ -1168,7 +1154,7 @@
     const tabRegister = document.getElementById('tab-register');
     const formLogin = document.getElementById('form-login');
     const formRegister = document.getElementById('form-register');
-    const { selectMode: setAuthTab, setPending: setAuthPending, getMode: getAuthMode, canSubmit } =
+    const { selectMode: setAuthTab, setPending: setAuthPending, getMode: getAuthMode, canSubmit, hasSubmitted } =
       LinglishAuthPage.createFormController({
         page: window,
         loginTab: tabLogin,
@@ -1218,14 +1204,6 @@
       setAuthPending(true);
       postPublicAuthEvent('auth_submit_attempt', { method: 'login', remember });
 
-      // IMPORTANT: Clear old tokens BEFORE login to prevent expired token issues
-      console.log('[Login] Clearing old tokens before login...');
-      try {
-        if (window.AuthManager) AuthManager.clearToken({ skipRevoke: true, skipMediaSession: true });
-      } catch (e) {
-        console.warn('[Login] Failed to clear old tokens:', e.message);
-      }
-
       let signedIn = false;
       try {
         const r = await fetch('/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
@@ -1237,32 +1215,17 @@
           toast(message, 'error');
           return;
         }
-        try {
-          // Clear guest flags
-          try { localStorage.removeItem('is_guest'); localStorage.removeItem('guest_id'); } catch (_) { }
-          try { sessionStorage.removeItem('is_guest'); } catch (_) { }
-
-          const token = j.access_token || j.token;
-          if (!token) { showLoginError('登录失败：缺少令牌'); toast('登录失败：缺少令牌', 'error'); return; }
-
-          console.log('[Login] Got token, saving with remember=' + remember);
-          if (typeof AuthManager.saveLogin === 'function') await AuthManager.saveLogin(j, remember);
-          else AuthManager.setToken(token, remember);
-
-          // Save user email
-          if (remember) {
-            try { localStorage.setItem('userEmail', account); } catch (e) {
-              console.warn('[Login] Failed to save userEmail to localStorage:', e.message);
-            }
-          } else {
-            try { sessionStorage.setItem('userEmail', account); } catch (e) {
-              console.warn('[Login] Failed to save userEmail to sessionStorage:', e.message);
-            }
-          }
-        } catch (err) {
-          console.error('[Login] Token save error:', err);
-          // Still show success if we got this far
+        if (!await window.AuthManager?.saveLogin(j, remember)) {
+          const message = '浏览器未能保存登录会话，请重试。';
+          showLoginError(message);
+          toast(message, 'error');
+          return;
         }
+        window.GuestCheck?.clearGuestFlags();
+        try {
+          const store = remember ? localStorage : sessionStorage;
+          store.setItem('userEmail', account);
+        } catch (_) { }
         void postAuthEvent('login_success', { remember });
         signedIn = true;
         toast('登录成功！', 'success'); setTimeout(() => { location.href = getSafeNext(getDefaultAuthNext('login')); }, 500);
@@ -1346,19 +1309,12 @@
           toast(j.message || '注册失败，请稍后重试', 'error');
           return;
         }
-        const token = j.access_token || j.token;
-        if (token) {
+        if (await window.AuthManager?.saveLogin(j, true)) {
+          window.GuestCheck?.clearGuestFlags();
           try {
-            if (typeof AuthManager.saveLogin === 'function') await AuthManager.saveLogin(j, true);
-            else AuthManager.setToken(token, true);
             localStorage.setItem('userEmail', account);
-            localStorage.removeItem('is_guest');
-            localStorage.removeItem('guest_id');
             localStorage.removeItem(PENDING_PROFILE_SYNC_KEY);
-            sessionStorage.removeItem('is_guest');
-          } catch (err) {
-            console.error('[Register] Token save error:', err);
-          }
+          } catch (_) { }
           leaving = true;
           void postAuthEvent('register_success', {
             level,
@@ -1408,24 +1364,17 @@
         } catch (_) { }
       }
       prefillSavedAccount();
-      if (window.LinglishOAuthBootstrap) await window.LinglishOAuthBootstrap.ready;
-      if (window.AuthManager && AuthManager.ready && typeof AuthManager.ready.then === 'function') {
-        try { await AuthManager.ready; } catch (_) { }
-      }
+      const oauth = window.LinglishOAuthBootstrap;
+      const manager = window.AuthManager;
+      if (!manager) return;
       try {
+        if ((await oauth?.ready)?.error) return;
+        await manager.ready;
         const params = new URLSearchParams(location.search || '');
         const wantsRegister = (params.get('mode') || '').toLowerCase() === 'register';
-        if (wantsRegister || isGuestCachedSession()) return;
-        // Renew the saved login before leaving. An expired access token alone
-        // must not bounce back to this form and make the user type the password again.
-        let t = null;
-        if (window.AuthManager && typeof AuthManager.isLoggedIn === 'function' && AuthManager.isLoggedIn()
-          && typeof AuthManager.ensureSession === 'function') {
-          t = await AuthManager.ensureSession();
-        } else if (window.AuthManager && typeof AuthManager.getToken === 'function') {
-          t = AuthManager.getToken();
-        }
-        if (t && !(window.AuthManager && AuthManager.isTokenExpired && AuthManager.isTokenExpired(t))) {
+        if (hasSubmitted() || wantsRegister || isGuestCachedSession()) return;
+        const token = await manager.ensureSession();
+        if (!hasSubmitted() && token && !manager.isTokenExpired(token)) {
           location.replace(getSafeNext(getDefaultAuthNext('auth_cached')));
         }
       } catch (_) { }

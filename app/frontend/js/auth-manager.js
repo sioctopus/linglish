@@ -290,30 +290,39 @@
         return ++credentialRevision;
     }
 
-    function clearLocalCredentials() {
-        startCredentialChange();
-        clearStoredTokens();
-        clearRefresh();
+    function clearSessionPreferences() {
         try { localStorage.removeItem('linglish_stage_type_scale'); } catch (_) { }
         try { sessionStorage.removeItem('linglish_stage_type_scale'); } catch (_) { }
     }
 
+    function clearLocalCredentials() {
+        startCredentialChange();
+        clearStoredTokens();
+        clearRefresh();
+        clearSessionPreferences();
+    }
+
     console.log(`[AuthManager] Storage Status: LS=${useLocalStorage}, SS=${useSessionStorage}, Cookies=${useCookies}`);
 
-    async function installAccess(token, remember, revision) {
+    async function installAccess(token, remember, revision, { issued, resetLocal = false } = {}) {
         const previousToken = readRawAccess();
-        if (previousToken && previousToken !== token) {
-            const previousSub = tokenSubject(previousToken);
-            const nextSub = tokenSubject(token);
-            clearStoredTokens();
-            if (previousSub && nextSub && previousSub !== nextSub) {
-                await clearMediaSession();
-            }
-        } else if (mediaClearPromise) {
-            await mediaClearPromise;
-        }
+        const previousSub = tokenSubject(previousToken);
+        const nextSub = tokenSubject(token);
+        const accountChanged = previousSub && nextSub && previousSub !== nextSub;
+        if (issued || (previousToken && previousToken !== token)) clearStoredTokens();
+        if (issued) clearRefresh();
+        if (resetLocal) clearSessionPreferences();
 
-        return revision === credentialRevision && persistAccess(token, remember);
+        if (resetLocal || accountChanged) await clearMediaSession();
+        else if (mediaClearPromise) await mediaClearPromise;
+
+        // Explicit login cleared the previous stores. A later tab may have
+        // installed its own session while this page was waiting on media.
+        if (revision !== credentialRevision || (issued && (readRawAccess() || readRefresh()))) return false;
+        if (!persistAccess(token, remember)) return false;
+        if (issued?.device_id) writeDeviceId(issued.device_id);
+        if (issued?.refresh_token) writeRefresh(issued.refresh_token, remember);
+        return true;
     }
 
     const AuthManager = {
@@ -330,14 +339,11 @@
             return installAccess(token, remember, startCredentialChange());
         },
 
-        saveLogin: async function (payload, remember) {
+        saveLogin: async function (payload, remember, { resetLocal = false } = {}) {
             const data = payload || {};
-            const revision = startCredentialChange();
-            if (data.device_id) writeDeviceId(data.device_id);
-            if (data.refresh_token) writeRefresh(data.refresh_token, remember !== false);
             const token = data.access_token || data.token || data.accessToken;
-            if (!token) return false;
-            return installAccess(token, remember !== false, revision);
+            if (typeof token !== 'string' || !usable(token)) return false;
+            return installAccess(token, remember !== false, startCredentialChange(), { issued: data, resetLocal });
         },
 
         getToken: function () {

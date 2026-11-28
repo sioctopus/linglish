@@ -84,15 +84,17 @@ test('purpose-scoped reset, verify, share, and group-chat ticket URL parameters 
   assert.doesNotMatch(groupDetail, /\/ws\/group-chat[^\n]{0,300}[?&]token=/i);
 });
 
-test('OAuth bootstrap is shared by all callback pages and keeps the established storage keys', () => {
+test('OAuth bootstrap is shared by all callback pages and delegates credential storage', () => {
   const bootstrap = read('frontend/js/oauth-bootstrap.js');
   for (const page of ['frontend/index-desktop.html', 'frontend/mobile-auth.html', 'frontend/welcome.html']) {
-    assert.match(read(page), /js\/oauth-bootstrap\.js/, `${page} must load the shared OAuth bootstrap`);
+    const html = read(page);
+    const manager = html.search(/<script\b[^>]*src="[^"]*js\/auth-manager\.js/);
+    const loadBootstrap = html.search(/<script\b[^>]*src="[^"]*js\/oauth-bootstrap\.js/);
+    assert.ok(manager >= 0 && manager < loadBootstrap, `${page} must load the manager before OAuth`);
   }
   assert.match(bootstrap, /\/auth\/oauth\/session/);
-  assert.match(bootstrap, /AuthManager\.setToken\s*\(\s*token\s*,\s*true\s*\)/);
-  assert.match(bootstrap, /['"]linglish_token['"]/);
-  assert.match(bootstrap, /['"]authToken['"]/);
+  assert.match(bootstrap, /AuthManager\?\.saveLogin\(payload, true\)/);
+  assert.doesNotMatch(bootstrap, /['"](?:authToken|linglish_token|linglish_refresh_token)['"]/);
   assert.doesNotMatch(bootstrap, /location\.(?:hash|search).*get\s*\(\s*['"]token['"]/i);
 });
 
@@ -157,7 +159,7 @@ test('cookie-flow bootstrap visibly fails and its ready barrier protects a cache
     sessionStorage: { removeItem() {} },
     AuthManager: {
       getToken: () => storedToken,
-      async setToken(token) { storedToken = token; },
+      async saveLogin(payload) { storedToken = payload.access_token; return true; },
     },
     fetch: () => new Promise(resolve => { resolveFetch = resolve; }),
   };
@@ -273,6 +275,31 @@ test('cookie-flow bootstrap renders a retryable error after an early head-load f
     /scopedResult\s*&&\s*scopedResult\.error[\s\S]{0,180}?showToast\s*\(/,
     'mobile callback handling must explicitly surface scoped exchange errors',
   );
+});
+
+test('OAuth exchange reports an installation rejected by the session owner', async () => {
+  const events = [];
+  const preferences = [];
+  const location = new URL('https://linglish.test/mobile-auth.html');
+  const context = {
+    URL, URLSearchParams, location,
+    history: { replaceState() {} },
+    document: { getElementById: () => ({}), dispatchEvent: event => events.push(event.type) },
+    CustomEvent: class { constructor(type) { this.type = type; } },
+    localStorage: { setItem: (...args) => preferences.push(args), removeItem() {} },
+    sessionStorage: { removeItem() {} },
+    AuthManager: { saveLogin: async () => false },
+    fetch: async () => ({
+      ok: true,
+      json: async () => ({ access_token: 'fixture-access', refresh_token: 'fixture-refresh', user: { email: 'fixture@example.invalid' } }),
+    }),
+  };
+  context.window = context;
+  vm.runInNewContext(read('frontend/js/oauth-bootstrap.js'), context, { filename: 'oauth-bootstrap.js' });
+  const result = await context.LinglishOAuthBootstrap.exchange();
+  assert.equal(result.error, 'OAUTH_SESSION_FAILED');
+  assert.deepEqual(events, ['linglish:oauth-session-error']);
+  assert.deepEqual(preferences, []);
 });
 
 test('diagnostic pages expose useful state but no token previews or full authentication responses', () => {

@@ -364,6 +364,62 @@ test('a credential install waiting for media cleanup cannot restore a cleared se
   assert.equal(h.manager.getToken(), null);
 });
 
+test('explicit login exposes neither account while previous media is being cleared', async () => {
+  const previous = jwt(1_800_003_600);
+  const previousDevice = 'fixture-existing-device';
+  const h = harness({ initial: {
+    authToken: previous,
+    linglish_refresh_token: 'previous-refresh',
+    linglish_device_id: previousDevice,
+  } });
+  let releaseMedia;
+  h.sandbox.LinglishMediaSession = { clear: () => new Promise(resolve => { releaseMedia = resolve; }) };
+  const token = 'eyJhbGciOiJub25lIn0.' + Buffer.from(JSON.stringify({ sub: 8, exp: 1_800_003_600 })).toString('base64url') + '.fixture';
+  const pending = h.manager.saveLogin({ access_token: token, refresh_token: 'next-refresh', device_id: 'fixture-next-device' }, false);
+  assert.equal(typeof releaseMedia, 'function');
+  try {
+    assert.equal(h.manager.getToken(), null);
+    assert.equal(h.local.getItem('linglish_device_id'), previousDevice);
+    assert.equal(h.local.getItem('linglish_refresh_token'), null);
+    assert.equal(h.session.getItem('linglish_refresh_token'), null);
+    assert.equal(await h.manager.ensureSession({ force: true }), null);
+    assert.deepEqual(h.requests, []);
+  } finally {
+    releaseMedia();
+  }
+  assert.equal(await pending, true);
+  assert.equal(h.manager.getToken(), token);
+  assert.equal(h.session.getItem('linglish_refresh_token'), 'next-refresh');
+  assert.equal(h.local.getItem('linglish_device_id'), 'fixture-next-device');
+});
+
+test('a malformed login response cannot overwrite a live session or its device', async () => {
+  const h = harness({ initial: {
+    authToken: jwt(1_800_003_600),
+    linglish_refresh_token: 'previous-refresh',
+    linglish_device_id: 'fixture-existing-device',
+  } });
+  assert.equal(await h.manager.saveLogin({ refresh_token: 'invalid-refresh', device_id: 'fixture-next-device' }), false);
+  assert.equal(h.manager.getToken(), h.initialToken);
+  assert.equal(h.local.getItem('linglish_refresh_token'), 'previous-refresh');
+  assert.equal(h.local.getItem('linglish_device_id'), 'fixture-existing-device');
+});
+
+test('explicit login awaiting media cleanup cannot overwrite another tab’s installed session', async () => {
+  let releaseMedia;
+  const h = harness({ initial: { authToken: jwt(1_800_003_600) } });
+  h.sandbox.LinglishMediaSession = { clear: () => new Promise(resolve => { releaseMedia = resolve; }) };
+  const token = 'eyJhbGciOiJub25lIn0.' + Buffer.from(JSON.stringify({ sub: 8, exp: 1_800_003_600 })).toString('base64url') + '.fixture';
+  const pending = h.manager.saveLogin({ access_token: token, refresh_token: 'pending-refresh' }, true);
+  assert.equal(typeof releaseMedia, 'function');
+  h.local.setItem('authToken', h.initialToken);
+  h.local.setItem('linglish_refresh_token', 'other-tab-refresh');
+  releaseMedia();
+  assert.equal(await pending, false);
+  assert.equal(h.manager.getToken(), h.initialToken);
+  assert.equal(h.local.getItem('linglish_refresh_token'), 'other-tab-refresh');
+});
+
 test('observing a login response after clearance does not restore credentials', async () => {
   let release;
   const response = new Promise(resolve => { release = resolve; });

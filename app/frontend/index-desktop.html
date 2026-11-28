@@ -22,7 +22,7 @@
   <script src="/js/install-desktop.js?v=2026103001" defer></script>
   <link rel="preload" href="/env.js?v=1" as="script">
   <link rel="preload" href="./global-ui.js?v=2026110301" as="script">
-  <link rel="preload" href="./js/auth-manager.js?v=2026112710" as="script">
+  <link rel="preload" href="./js/auth-manager.js?v=2026112711" as="script">
   <link rel="preload" href="./js/storage-helper.js?v=1" as="script">
   <link rel="stylesheet" href="./styles/tokens.css?v=3">
   <link rel="stylesheet" href="./css/quick-win.css?v=1">
@@ -6929,8 +6929,8 @@
   </div>
 
   <script src="./js/visitor-context.js?v=1"></script>
-  <script src="./js/auth-manager.js?v=2026112710"></script>
-  <script src="./js/oauth-bootstrap.js?v=2026103001"></script>
+  <script src="./js/auth-manager.js?v=2026112711"></script>
+  <script src="./js/oauth-bootstrap.js?v=2026112711"></script>
   <script>
     (function prefillSavedAccount() {
       const input = document.getElementById('email');
@@ -9003,7 +9003,7 @@
 
   </script>
   <script type="module">
-    import { persistAuthSession } from './js/app/auth.js?v=2026103001';
+    import { persistAuthSession } from './js/app/auth.js?v=2026112711';
 
     // 登录函数
     async function login(email, password) {
@@ -9072,7 +9072,9 @@
         }
 
         if (result && result.token) {
-          await persistAuthSession(result.token, email, { remember: true, session: result.session || result });
+          if (!await persistAuthSession(result.token, email, { remember: true, session: result.session })) {
+            throw new Error('浏览器未能保存登录会话，请重试。');
+          }
           trackEvent(isLoginMode ? 'login_success' : 'register_success');
 
           // 获取并保存用户会员信息

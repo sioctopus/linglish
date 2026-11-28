@@ -539,9 +539,9 @@
   </div>
 
   <script src="./js/visitor-context.js?v=1"></script>
-  <script src="./js/auth-manager.js?v=2026112710"></script>
+  <script src="./js/auth-manager.js?v=2026112711"></script>
 <script src="./js/nav-back.js?v=1"></script>
-  <script src="./js/oauth-bootstrap.js?v=2026103001"></script>
+  <script src="./js/oauth-bootstrap.js?v=2026112711"></script>
   <script>
     let selectedGoal = null;
     let selectedMinutes = null;
@@ -871,15 +871,8 @@
       window.location.href = `./desktop-auth.html?next=${encodeURIComponent(getTodayHref(finalLevel, 'save_plan_login'))}`;
     });
 
-    async function handleOAuthCallback() {
-      if (window.LinglishOAuthBootstrap) {
-        await window.LinglishOAuthBootstrap.ready;
-      }
-    }
-
     document.addEventListener('DOMContentLoaded', async () => {
-      await handleOAuthCallback();
-      const token = getToken();
+      if ((await window.LinglishOAuthBootstrap?.ready)?.error) return;
       const done = (() => {
         try {
           const value = localStorage.getItem('linglish_onboarding_done');

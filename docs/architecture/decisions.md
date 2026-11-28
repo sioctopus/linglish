@@ -153,3 +153,13 @@ The fetch wrapper used to clone successful responses and write the refresh crede
 Both diagnostic pages now use `saveLogin` for access and refresh, read status through the manager and confirm that their local reset signs out the browser. A repository search found no reference to Today's guest writer, and the server's guest endpoint is disabled. Removed that writer and the wrapper's successful-response capture. The wrapper retains device identification and its existing authorization response policy. Direct refresh continues inside the manager.
 
 Lifecycle cases verify that reading login, register and OAuth responses leaves credential storage unchanged until explicit installation. Chromium exercises each diagnostic form against a loopback fixture. The asset gate requires the new revision for all AuthManager loads.
+
+## 016. A single manager operation commits each explicit sign-in
+
+**Status:** Implemented for explicit browser sign-ins.
+
+The old installer wrote refresh and device data before waiting for media teardown. A forced renewal could reach the new session before its access credential was installed. The mobile forms also cleared and installed in two operations, allowing a local sign-out during media teardown to lose to the later install.
+
+`saveLogin` checks the access value before changing state and removes superseded credentials. When media cleanup is needed it waits within the same revision, then commits the access, refresh and device data in one synchronous section. An observed replacement from another tab also stops a waiting install. This check is limited to credential changes visible before that commit. The mobile forms preserve their explicit local reset and media cleanup through this operation.
+
+Both standalone forms use the shared submission state before applying cached navigation. Desktop's support reset delegates local credential cleanup and keeps revocation disabled. OAuth and the desktop modal and legacy app check the install result before reporting success. A failed OAuth exchange stays on its retry screen, including when onboarding was previously completed. Existing browser renewal modes and older protected-page readers are tracked separately.

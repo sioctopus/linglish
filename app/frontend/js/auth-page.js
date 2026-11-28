@@ -48,10 +48,12 @@
   function createFormController({ page, loginTab, registerTab, submitButtons, onTabSelected, onRestore }) {
     let mode = 'login';
     let pending = false;
+    let submitted = false;
     const controls = [loginTab, registerTab, ...submitButtons];
 
     function setPending(value) {
       pending = value;
+      if (value) submitted = true;
       for (const control of controls) control.disabled = value;
     }
 
@@ -76,6 +78,7 @@
       selectMode,
       setPending,
       getMode: () => mode,
+      hasSubmitted: () => submitted,
       canSubmit: requestedMode => !pending && mode === requestedMode,
     };
   }
