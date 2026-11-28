@@ -91,3 +91,11 @@ The next session slice is to remove the duplicate global retry. In a local fixtu
 AuthManager now owns same-origin renewal and replay, and the common helper handles page presentation. The persistent-401 fixture went from four renewals and four protected requests to one renewal and two protected requests. Valid replay preserves the original method, body and custom headers. Superseded requests and uncredentialed calls cannot receive a replacement credential. Explicit bans stop renewal. Temporary failures preserve the session.
 
 Independent review found the ordering where proactive renewal could fail before the protected response arrived. The corrected fixture verifies one expiry notice for the still-current terminal revision. The backend suite passed 1,534 tests with 36 skipped. All 50 browser checks passed. All 116 AuthManager and helper script or preload references use the new revision.
+
+## Batch 14. Mobile authentication session ownership
+
+The mobile forms now use `AuthManager` for cached-session recovery and credential installation. Removed the page's credential aliases, duplicate storage probe and version marker, and parallel media cleanup. An inaccessible preference store no longer interrupts password login. The page handles account text and return navigation, and the guest helper clears the guest flags.
+
+The independent review identified a slow renewal that could redirect while the person was signing in. Two regression cases keep the form active when renewal arrives during a manual request or after a rejected password. The cases explicitly wait for the real page handler to start renewal. Cached navigation still works for usable access without a competing submission.
+
+The backend suite passed 1,540 tests with 36 skips. All 50 browser checks passed. The desktop login forms and the legacy session capture inside the fetch wrapper are next.

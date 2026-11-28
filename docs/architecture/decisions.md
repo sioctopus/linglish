@@ -133,3 +133,13 @@ The manager now classifies and handles same-origin recovery once. It checks requ
 The page helper receives an expiry or ban notification and owns its message, local clearance and login destination. The manager keeps the public credential-entry exemptions and recognizes explicit backend bans during renewal, including startup. Transient renewal failures keep the session and the caller's original response. A late response from the terminal revision may present the same failure if clearance still owns the browser state. Newer credentials prevent that presentation.
 
 The integrated tests reproduce the original request amplification before the change, then assert one renewal and one replay, intact response and request bodies, guest and preview exceptions, stale-session suppression and temporary service failures. The guard rejects additional fetch wrappers in the guest and expiry helpers.
+
+## 014. The mobile auth form delegates browser session changes
+
+**Status:** Implemented for the mobile password and registration forms.
+
+The form duplicated storage probing, credential alias reads, credential writes and media cleanup, even though it loads the same session manager as its destinations. The page now requests local clearance and saves the issued credentials through the manager. Local clearance preserves the newly issued server session. Guest display cleanup stays with the guest helper. Remembered account and onboarding preferences remain optional page state.
+
+Cached navigation requires a usable result from the manager's renewal path. An explicit account submit owns navigation from that point, including when the submit fails before cached renewal resolves. Password rejection leaves the manager's existing session state intact. The account form keeps its validated return path, OAuth completion and registration-conflict behavior.
+
+Behavioral tests cover renewable and expired cached access, two timings for a competing password submit, and login in a browser with unavailable local preferences. A boundary check prevents the mobile form from regaining direct credential aliases. The desktop form, implicit legacy capture and cross-tab media coordination retain their separate migration items.
