@@ -231,3 +231,11 @@ The global request recovery now handles the mobile dialogue evaluation. Local re
 Recording upload and deletion check ownership before writing local state or updating playback. An earlier file read cannot overwrite the replacement account's cache entry. This guard leaves existing recording data readable under its original key. The older browser-wide recording format has no account identity, and its migration is tracked separately.
 
 Chromium checks cookie startup, access rotation, a late dialogue 401, and private speaker and role requests across account replacement. Controller tests cover successful late scoring, media cookie cleanup, waveform requests and delayed recording encoding. The pre-existing experiment route and the distinct catalogue and transcript pipelines are listed in the task pool.
+
+## 024. Old practice bookmarks open an active controller
+
+The experimental practice graph did not link even in the first public revision. It imports `escapeHtml`, `fetchPracticeSpeakers` and `saveUserRecording` from modules that do not export those names. The released pages, extension and worker use the two active controllers. Repairing the experiment would create a third implementation. Returning 404 for the page would break direct bookmarks.
+
+The old HTML path now delegates to the existing device classifier and preserves its query and fragment in the navigation. Desktop-only share, assessment focus and external media handoffs select the desktop controller on any device. The remaining entries use the compact controller on phones and tablets and the desktop controller on desktop. Existing normalization in the destination remains in effect.
+
+Removed 11 experiment scripts and four private stylesheets. Their URLs use the static 404 path. The original HTML remains as the compatibility entry. Source checks forbid loading the deleted asset trees. The tests for protected-media URLs apply to actual consumers, and the shared client's external-URL test remains in place.

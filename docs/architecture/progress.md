@@ -181,3 +181,11 @@ Mobile dialogue assessment uses the common renewal and retry path. Both active p
 Independent review and Chromium reproduced the old account clearance and private role fallback. The browser now verifies cookie startup, same-session rotation and protection after replacement in both layouts. Controller tests cover held scoring, media authorization, file encoding and anonymous waveform behavior. The backend suite passed 1,582 tests with 36 skips. All 73 browser checks passed.
 
 The experimental practice URL failed to link in the original public code. Its compatibility route and dead asset graph have a separate migration. Remaining catalogue reads and legacy video-only recording keys are tracked in the task pool.
+
+## Batch 24. Retire the practice experiment and keep its bookmark
+
+Linked the original public modules in a local VM and confirmed a missing export. The browser also reached the old page without making its first practice request. Live pages, service workers and the extension do not load the experimental asset tree.
+
+The old URL now opens the active controller using the shared device classification or a desktop-only query. It retains the original query and fragment. Removed 11 JavaScript modules and four stylesheets. The independent review confirmed the compatibility page and active static script return 200 while the deleted assets return 404.
+
+All four bookmark regressions passed, including the mobile share path rendering the replay controls from a fixture. The backend suite passed 1,581 tests with 36 skips, and all 77 browser checks passed. The retired adapter's isolated test was removed. The shared media client's external URL and legacy-token tests still run.

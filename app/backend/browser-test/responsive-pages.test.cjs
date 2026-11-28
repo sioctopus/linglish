@@ -1041,6 +1041,33 @@ test('landing shows a cookie-backed account and waits for managed sign-out', { t
   await page.locator('#hero-starter').waitFor({ state: 'visible' });
 });
 
+for (const [width, query, target, requestPath] of [
+  [393, 'videoId=1&mode=dialogue', 'practice-session.html', '/video-resources'],
+  [820, 'videoId=1&mode=shadowing', 'practice-session.html', '/video-resources'],
+  [1280, 'videoId=1&mode=shadowing', 'practice-session-desktop.html', '/video-resources'],
+  [393, 'videoId=1&share_token=fixture-share', 'practice-session-desktop.html', '/api/practice-shares/fixture-share'],
+]) {
+  test(`legacy practice bookmark reaches ${target} at ${width}px with ${query}`, { timeout: 12000 }, async (t) => {
+    const context = await contextFor(t, width, 800);
+    const shared = requestPath.startsWith('/api/practice-shares/');
+    if (shared) {
+      await context.route('**' + requestPath, route => route.fulfill({ json: { video, recordings: [] } }));
+    }
+    const page = await context.newPage();
+    page.setDefaultTimeout(3500);
+    const [arrival, request] = await Promise.all([
+      page.waitForRequest(request => request.isNavigationRequest() && new URL(request.url()).pathname === '/' + target),
+      page.waitForRequest(request => new URL(request.url()).pathname === requestPath),
+      page.waitForURL(url => url.pathname === '/' + target),
+      page.goto(origin + '/practice-session-refactored.html?' + query + '#practice'),
+    ]);
+    assert.equal(new URL(request.frame().url()).pathname, '/' + target);
+    assert.equal(new URL(arrival.url()).search, '?' + query);
+    assert.equal(new URL(page.url()).hash, '#practice');
+    if (shared) await page.locator('#share-play-all-btn').waitFor();
+  });
+}
+
 for (const filename of ['practice-session.html', 'practice-session-desktop.html']) {
   test(filename + ' follows only the session that opened the practice page', { timeout: 15000 }, async (t) => {
     const compact = filename === 'practice-session.html';

@@ -22,22 +22,28 @@ test('web entry routing and tracking load AuthManager without credential alias f
   }
 });
 
-test('the released web shell and its service worker have no dependencies on the retired app graph', () => {
+test('web entry points have no dependencies on the retired shell or practice assets', () => {
   const retiredModules = ['api', 'auth', 'dictogloss', 'main', 'shadow-practice', 'state',
     'stats-refresh', 'timer-432', 'ui-manager', 'vocabulary'];
   const retired = new Set(['/app.js', ...retiredModules.map(name => '/js/app/' + name + '.js')]);
+  const retiredTrees = ['/js/practice-session/', '/css/practice-session/'];
   for (const asset of retired) {
     assert.equal(fs.existsSync(path.join(frontend, asset)), false, asset + ' should remain retired');
   }
+  for (const tree of retiredTrees) {
+    assert.equal(fs.existsSync(path.join(frontend, tree)), false, tree + ' should remain retired');
+  }
   const files = fs.readdirSync(frontend, { recursive: true, withFileTypes: true });
   for (const file of files) {
-    if (!file.isFile() || !/\.(?:html|js|json|webmanifest)$/.test(file.name)) continue;
+    if (!file.isFile() || !/\.(?:html|js|css|json|webmanifest)$/.test(file.name)) continue;
     const filename = path.join(file.parentPath, file.name);
     const relative = path.relative(frontend, filename).split(path.sep).join('/');
     const source = fs.readFileSync(filename, 'utf8');
-    for (const match of source.matchAll(/["'`]((?!https?:)[^"'`\s]+\.js)(?=[?#"'`])/g)) {
+    for (const match of source.matchAll(/["'`]((?!https?:)[^"'`\s]+\.(?:js|css))(?=[?#"'`])/g)) {
       const address = new URL(match[1], 'https://example.invalid/' + relative);
-      assert.ok(address.origin !== 'https://example.invalid' || !retired.has(address.pathname), relative + ' imports ' + match[1]);
+      if (address.origin !== 'https://example.invalid') continue;
+      const isRetired = retired.has(address.pathname) || retiredTrees.some(tree => address.pathname.startsWith(tree));
+      assert.equal(isRetired, false, relative + ' imports ' + match[1]);
     }
   }
 });

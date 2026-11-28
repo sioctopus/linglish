@@ -9,7 +9,6 @@ const dir = path.join(__dirname, '..');
 const files = fs.readdirSync(dir).filter((f) => /^mobile-.*\.html$/.test(f) || [
   'practice-session.html',
   'video-reader.html',
-  'practice-session-refactored.html',
 ].includes(f));
 
 const replacements = [

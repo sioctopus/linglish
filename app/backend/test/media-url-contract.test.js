@@ -15,10 +15,6 @@ const protectedMediaConsumers = [
   'video-reader.html',
   'practice-session.html',
   'practice-session-desktop.html',
-  'practice-session-refactored.html',
-  'js/practice-session/main.js',
-  'js/practice-session/api-client.js',
-  'js/practice-session/audio-manager.js',
   'pdf-reader.html',
 ];
 
@@ -54,7 +50,6 @@ test('all HTML entry points load the shared media client before protected-media 
     ['video-reader-desktop.html', 'function needsToken'],
     ['practice-session.html', 'async function setProtectedMediaSource'],
     ['practice-session-desktop.html', 'async function setProtectedMediaSource'],
-    ['practice-session-refactored.html', '<script type="module" src="./js/practice-session/main.js'],
     ['pdf-reader.html', 'async function buildProtectedDocumentUrl'],
   ];
 
@@ -74,8 +69,6 @@ test('JS consumers bootstrap protected media and use the shared URL builder', ()
     'video-reader-desktop.html',
     'practice-session.html',
     'practice-session-desktop.html',
-    'js/practice-session/main.js',
-    'js/practice-session/audio-manager.js',
     'pdf-reader.html',
   ];
   for (const relativePath of directConsumers) {
@@ -96,47 +89,6 @@ test('purpose-scoped practice share URLs remain supported without becoming media
     /getToken:\s*\(\)\s*=>\s*isShareMode\(\)\s*\?\s*null\s*:\s*getAuthToken\(\)/,
     'share lifecycle events must not supply an account token to media-session bootstrap',
   );
-});
-
-test('the refactored practice adapter leaves YouTube external and never bootstraps account media auth', async () => {
-  const moduleSource = read('js/practice-session/api-client.js');
-  const moduleUrl = `data:text/javascript;base64,${Buffer.from(moduleSource).toString('base64')}#external-media-test`;
-  const previous = {
-    window: global.window,
-    localStorage: global.localStorage,
-    sessionStorage: global.sessionStorage,
-  };
-  let bootstrapCalls = 0;
-  const storage = { getItem: () => 'account-secret' };
-  const window = {
-    LinglishMediaSession: {
-      async ensure() {
-        bootstrapCalls += 1;
-        return { mode: 'legacy' };
-      },
-      setElementSource(element, source) {
-        element.src = `${source}&token=account-secret`;
-        return element.src;
-      },
-    },
-  };
-  global.window = window;
-  global.localStorage = storage;
-  global.sessionStorage = storage;
-
-  try {
-    const api = await import(moduleUrl);
-    const element = {};
-    const youtube = 'https://www.youtube.com/watch?v=abcdefghijk';
-    const assigned = await api.setProtectedMediaSource(element, youtube);
-    assert.equal(assigned, youtube);
-    assert.equal(element.src, youtube);
-    assert.equal(bootstrapCalls, 0);
-  } finally {
-    global.window = previous.window;
-    global.localStorage = previous.localStorage;
-    global.sessionStorage = previous.sessionStorage;
-  }
 });
 
 function loadServiceWorker(cacheKeys = []) {
