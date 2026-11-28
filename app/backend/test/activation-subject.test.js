@@ -375,7 +375,7 @@ test('anonymous starter events are accepted and linked to the visitor', async (t
   t.mock.method(dataStore, 'createEvent', async (event) => saved.push(event));
   for (const name of [
     'first_lesson_starter_ready', 'starter_practice_view', 'starter_audio_request', 'starter_audio_result',
-    'starter_speech_attempt', 'starter_speech_error', 'starter_sentence_practised',
+    'starter_speech_attempt', 'starter_speech_error', 'starter_sentence_practised', 'starter_next_course_result',
   ]) {
     const req = guestRequest(JSON.stringify({ event_name: name, visitor_id: 'llv_starter12345678' }));
     const res = guestResponse();
