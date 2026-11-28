@@ -63,3 +63,11 @@ The next shared-script slice can start with page tracking and gamification. The 
 The page tracker uses the central access manager and visitor context. All 19 consumer pages now load both owners. The two existing request shapes and guest category are preserved. Removed the unused learning tracker after checking page imports, service worker assets and repository history.
 
 The backend suite passed 1,519 tests with 36 skipped. All 48 browser checks passed, including anonymous, session-only and guest visits in the same browser context. The browser test initially reproduced missing attribution. The new source gate checks dependencies and the common cache revision. XP storage and import attribution are recorded separately in the task pool.
+
+## Batch 10. Shared dictionary client
+
+Vocabulary Power detail and review and the reader voice-coach word card now use the shared dictionary client. The client reads the current session through `AuthManager` and shares entry fetching between lookup and polling. Mobile caller API prefixes, persisted lemma keys and spoken-practice time limits are covered. The old dictionary utility, unused detail poll and duplicated manual-translation handlers were removed.
+
+The independent review identified a normalization issue for stored words with non-ASCII characters. The fixed browser case keeps `café` intact, exercises a failed manual translation, then retries successfully. It also checks that error messages are displayed as text. Mobile translation uses the shared feedback timing. The asset gate verifies each dictionary script and the worker install list use the same revision.
+
+The backend suite passed 1,522 tests with 36 skipped, and all 49 browser checks passed. The review also verified delayed polling results are ignored after stop and that the coach's timeout aborts the request. Direct reader lookups, polling and cache lifecycles remain mapped in the task pool. Guest-to-account credential clearing and expiry handling are separate boundaries to audit next.

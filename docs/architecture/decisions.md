@@ -91,3 +91,13 @@ The tracker read two credential aliases and often had no visitor context. We kep
 The browser case exercises the same visitor ID through an anonymous visit, an account with a session-only access alias and a guest-account visit. A source-level check verifies prerequisite script ordering and the tracking revision. Repository and history searches found no caller or active asset reference for the separate learning activity tracker, which was removed. Live retention endpoints and their callers remain in place.
 
 The XP client also reads raw storage. Its unscoped cache and the server's per-account XP import make expanding sync to new credential tiers an attribution decision. Its existing behavior remains until that persisted-state contract is verified.
+
+## 010. Vocabulary and coach lookup use the shared dictionary
+
+**Status:** Implemented for the shared helpers, Vocabulary Power and voice-coach word cards.
+
+The shared dictionary client and older utility had different credential fallbacks. Vocabulary Power and the voice coach also made parallel requests. Retaining per-page transport would leave the URL, payload and credential policy duplicated. Migrating the whole reader lifecycle at once would change unrelated caching, cancellation and popup behavior.
+
+`shared/dictionary-lookup.js` now owns the shared entry read, including the entry and word gloss response, and the manual definition-translation request and control. It gets credentials from `AuthManager` and keeps anonymous lookup. Vocabulary Power supplies its configured API base. Saved vocabulary preserves its lookup key, including non-ASCII suffixes. Subtitle word taps retain text cleanup. The voice coach keeps its 2.5-second deadline and cancels the lookup on timeout. The active review poll still uses its existing timing with a shared entry request.
+
+The old utility, a dead vocabulary detail poll and duplicate translation controls were removed. The service worker now preloads the shared client at the same revision as the HTML pages. Translation request errors are shown as text. Tests verify the localized saved word `café` through lookup, failed translation and retry, including the exact route key and credential.

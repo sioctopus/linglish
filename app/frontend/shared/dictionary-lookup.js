@@ -22,21 +22,7 @@
       'Content-Type': 'application/json'
     };
 
-    // 尝试从多个地方获取token
-    let token = null;
-    try {
-      if (window.DictionaryUtil && typeof window.DictionaryUtil.resolveToken === 'function') {
-        token = window.DictionaryUtil.resolveToken();
-      } else {
-        token = localStorage.getItem('linglish_token') ||
-                localStorage.getItem('authToken') ||
-                sessionStorage.getItem('linglish_token') ||
-                sessionStorage.getItem('authToken') ||
-                localStorage.getItem('auth_token') ||
-                sessionStorage.getItem('token');
-      }
-    } catch (_) {}
-
+    const token = window.AuthManager?.getToken();
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
@@ -44,10 +30,23 @@
     return headers;
   }
 
+  async function readEntry(word, { apiBase = API_BASE, signal } = {}) {
+    const response = await fetch(`${apiBase}/dictionary/${encodeURIComponent(word)}`, {
+      headers: getHeaders(),
+      signal,
+    });
+    if (!response.ok && response.status !== 404) {
+      throw new Error(`Dictionary lookup failed: ${response.status}`);
+    }
+    const data = response.ok ? await response.json() : null;
+    return { entry: data?.entry || null, wordTranslation: data?.zh || '' };
+  }
+
   /**
    * 统一的查词函数
    * @param {string} word - 要查询的单词
    * @param {Object} options - 选项
+   * @param {boolean} options.exactLemma - 使用已保存的词条标识
    * @param {Function} options.onLoading - 加载中回调
    * @param {Function} options.onSuccess - 成功回调 (entry, wordTranslation)
    * @param {Function} options.onError - 错误回调
@@ -57,7 +56,8 @@
     const {
       onLoading,
       onSuccess,
-      onError
+      onError,
+      exactLemma = false,
     } = options;
 
     if (!word || typeof word !== 'string') {
@@ -68,10 +68,7 @@
 
     // Normalize: lower-case and trim, and strip leading/trailing punctuation for robustness
     // e.g. "school." -> "school", "\"word\"" -> "word"
-    const normalizedWord = word
-      .trim()
-      .toLowerCase()
-      .replace(/^[^a-z0-9']+|[^a-z0-9']+$/g, '');
+    const normalizedWord = exactLemma ? word : word.trim().toLowerCase().replace(/^[^a-z0-9']+|[^a-z0-9']+$/g, '');
 
     try {
       // 触发加载回调
@@ -79,31 +76,9 @@
         onLoading(normalizedWord);
       }
 
-      // 调用统一的 dictionary API（包含 entry 和单词翻译）
-      const dictResponse = await fetch(`${API_BASE}/dictionary/${encodeURIComponent(normalizedWord)}`, {
-        headers: getHeaders()
-      });
-
-      // 解析响应
-      let entry = null;
-      let wordTranslation = '';
-
-      if (dictResponse.ok) {
-        const dictData = await dictResponse.json();
-        entry = dictData?.entry || null;
-        wordTranslation = dictData?.zh || ''; // 单词翻译从 dictionary API 获取
-      } else if (dictResponse.status === 404) {
-        // Not found is a valid outcome (typo / rare word). Return empty entry for UI to handle.
-        entry = null;
-        wordTranslation = '';
-      } else {
-        throw new Error(`Dictionary lookup failed: ${dictResponse.status}`);
-      }
-
-      // 成功回调
-      const result = { entry, wordTranslation };
+      const result = await readEntry(normalizedWord, options);
       if (onSuccess) {
-        onSuccess(entry, wordTranslation);
+        onSuccess(result.entry, result.wordTranslation);
       }
 
       return result;
@@ -125,9 +100,9 @@
    * @param {string} type - 类型：'definition' 或 'example'
    * @returns {Promise<string>} 翻译结果
    */
-  async function translateDefinition(word, meaningIndex, definitionIndex, text, type = 'definition') {
+  async function translateDefinition(word, meaningIndex, definitionIndex, text, type = 'definition', { apiBase = API_BASE } = {}) {
     try {
-      const response = await fetch(`${API_BASE}/dictionary/${encodeURIComponent(word)}/translate-definition`, {
+      const response = await fetch(`${apiBase}/dictionary/${encodeURIComponent(word)}/translate-definition`, {
         method: 'POST',
         headers: getHeaders(),
         body: JSON.stringify({
@@ -162,7 +137,7 @@
    * @param {string} word - 当前查询的单词
    * @param {Function} stopPolling - 可选，成功翻译后停止轮询的函数
    */
-  function attachTranslateButtonHandlers(container, word, stopPolling) {
+  function attachTranslateButtonHandlers(container, word, stopPolling, options) {
     if (!container) return;
 
     const translateButtons = container.querySelectorAll('.dict-translate-btn');
@@ -202,7 +177,7 @@
 
         try {
           // 调用翻译API
-          const translation = await translateDefinition(word, mIdx, dIdx, text, type);
+          const translation = await translateDefinition(btn.dataset.word || word, mIdx, dIdx, text, type, options);
 
           // 替换按钮为翻译结果
           const translationDiv = document.createElement('div');
@@ -218,8 +193,10 @@
           btn.disabled = false;
           btn.style.cursor = 'pointer';
 
-          const errorMessage = error.message || '翻译失败';
-          btn.innerHTML = `<span style="color:#ef4444;">${errorMessage}</span>`;
+          const errorLabel = document.createElement('span');
+          errorLabel.style.color = '#ef4444';
+          errorLabel.textContent = error.message || '翻译失败';
+          btn.replaceChildren(errorLabel);
 
           // 5秒后恢复原始按钮
           setTimeout(() => {
@@ -306,19 +283,8 @@
       console.log(`[DictionaryLookup] Polling for translations: ${word} (attempt ${attempts}/${maxAttempts})`);
 
       try {
-        const response = await fetch(`${API_BASE}/dictionary/${encodeURIComponent(word)}`, {
-          headers: getHeaders()
-        });
-
-        if (!response.ok) {
-          console.warn(`[DictionaryLookup] Poll failed with status ${response.status}`);
-          scheduleNext();
-          return;
-        }
-
-        const data = await response.json();
-        const entry = data?.entry || null;
-        const zh = data?.zh || '';
+        const { entry, wordTranslation: zh } = await readEntry(word, options);
+        if (stopped) return;
 
         if (!entry) {
           console.warn('[DictionaryLookup] Poll returned no entry');

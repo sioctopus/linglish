@@ -497,3 +497,58 @@ test('page visits preserve one visitor ID from anonymous to session-only and gue
     }
   }
 });
+
+test('mobile vocabulary looks up and translates entries using its configured API base', { timeout: 30000 }, async (t) => {
+  const context = await browser.newContext({ ...devices['iPhone 14'], serviceWorkers: 'block' });
+  t.after(() => context.close());
+  const payload = Buffer.from(JSON.stringify({ sub: 'fixture', exp: 4102444800 })).toString('base64url');
+  const token = 'eyJhbGciOiJub25lIn0.' + payload + '.fixture';
+  await context.addInitScript(({ origin, token }) => {
+    window.API_PREFIX = origin + '/fixture-api';
+    sessionStorage.setItem('authToken', token);
+    localStorage.setItem('dict_lang_mode', 'zh');
+  }, { origin, token });
+  let translations = 0;
+  await context.route('**/*', route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === '/fixture-api/vocab') {
+      return route.fulfill({ json: { items: [{ lemma: 'café', state: 'learning', definitions: { zh: '咖啡馆' } }] } });
+    }
+    if (url.pathname === '/fixture-api/dictionary/caf%C3%A9') {
+      return route.fulfill({ json: { entry: { meanings: [{ partOfSpeech: 'noun', definitions: [{ definition: 'A small restaurant.' }] }] }, zh: '咖啡馆' } });
+    }
+    if (url.pathname === '/fixture-api/dictionary/caf%C3%A9/translate-definition') {
+      translations++;
+      return translations === 1
+        ? route.fulfill({ status: 503, json: { message: '<strong>稍后重试</strong>' } })
+        : route.fulfill({ json: { success: true, translation: '一家小餐馆。' } });
+    }
+    if (['fetch', 'xhr'].includes(req.resourceType()) && !/\.(js|css|html|json)$/.test(url.pathname)) {
+      return route.fulfill({ json: { items: [] } });
+    }
+    return route.continue();
+  });
+  const page = await context.newPage();
+  await page.goto(origin + '/mobile-power.html');
+  const [lookup] = await Promise.all([
+    page.waitForRequest(req => new URL(req.url()).pathname === '/fixture-api/dictionary/caf%C3%A9'),
+    page.locator('.vocab-item-game').filter({ hasText: 'café' }).click(),
+  ]);
+  assert.equal(lookup.headers().authorization, 'Bearer ' + token);
+  const card = page.locator('#detail-dict-card');
+  const button = card.locator('.dict-translate-btn');
+  const [translation] = await Promise.all([
+    page.waitForRequest(req => new URL(req.url()).pathname === '/fixture-api/dictionary/caf%C3%A9/translate-definition'),
+    button.click(),
+  ]);
+  assert.equal(translation.headers().authorization, 'Bearer ' + token);
+  assert.deepEqual(translation.postDataJSON(), {
+    meaningIndex: 0, definitionIndex: 0, text: 'A small restaurant.', type: 'definition',
+  });
+  await button.getByText('<strong>稍后重试</strong>', { exact: true }).waitFor();
+  await button.click();
+  await card.getByText('一家小餐馆。', { exact: true }).waitFor();
+  assert.equal(translations, 2);
+});

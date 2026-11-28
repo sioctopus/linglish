@@ -539,58 +539,19 @@
       bindVcWordCardActions(card);
     }
 
-    function dictAuthHeaders() {
-      const headers = {};
-      let token = null;
-      try {
-        if (root.DictionaryUtil && typeof root.DictionaryUtil.resolveToken === 'function') {
-          token = root.DictionaryUtil.resolveToken();
-        } else {
-          token = localStorage.getItem('linglish_token')
-            || localStorage.getItem('authToken')
-            || sessionStorage.getItem('linglish_token')
-            || sessionStorage.getItem('authToken');
-        }
-      } catch (_) {}
-      if (token) headers.Authorization = 'Bearer ' + token;
-      return headers;
-    }
-
     async function fetchVcDictionary(lemma) {
-      const dict = root.DictionaryLookup;
-      if (dict && typeof dict.lookupWord === 'function') {
-        const lookupPromise = dict.lookupWord(lemma);
-        // Swallow late rejection after timeout so it does not surface as unhandled.
-        lookupPromise.catch(() => {});
-        const result = await Promise.race([
-          lookupPromise,
-          new Promise((_, reject) => {
-            setTimeout(() => reject(new Error('DICT_TIMEOUT')), 2500);
-          }),
-        ]);
-        return {
-          entry: result && result.entry ? result.entry : null,
-          zh: result && result.wordTranslation ? String(result.wordTranslation) : '',
-        };
-      }
       const controller = typeof AbortController === 'function' ? new AbortController() : null;
-      const timer = setTimeout(() => {
-        try { if (controller) controller.abort(); } catch (_) {}
-      }, 2500);
+      let timer;
       try {
-        const response = await fetch('/dictionary/' + encodeURIComponent(lemma), {
-          credentials: 'same-origin',
-          headers: dictAuthHeaders(),
-          signal: controller ? controller.signal : undefined,
+        const request = root.DictionaryLookup.lookupWord(lemma, { signal: controller?.signal });
+        const timeout = new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new Error('DICT_TIMEOUT'));
+            controller?.abort();
+          }, 2500);
         });
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok && response.status !== 404) {
-          throw new Error('DICT_HTTP_' + response.status);
-        }
-        return {
-          entry: payload.entry || null,
-          zh: String(payload.zh || payload.wordTranslation || ''),
-        };
+        const { entry, wordTranslation } = await Promise.race([request, timeout]);
+        return { entry, zh: String(wordTranslation || '') };
       } finally {
         clearTimeout(timer);
       }

@@ -20,6 +20,8 @@ const correctedAssets = new Set([
   '/mobile-stats.js',
   '/mobile-treasure.js',
   '/js/page-tracker.js',
+  '/shared/dictionary-lookup.js',
+  '/js/practice/voice-chat-coach.js',
   '/i18n.js',
 ]);
 
@@ -27,6 +29,14 @@ function htmlFiles(directory) {
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
     const file = path.join(directory, entry.name);
     return entry.isDirectory() ? htmlFiles(file) : entry.name.endsWith('.html') ? [file] : [];
+  });
+}
+
+function pageScripts(file) {
+  const source = fs.readFileSync(file, 'utf8');
+  return Array.from(source.matchAll(/<script\b([^>]*?)\bsrc=["']([^"']+)["']([^>]*)>/gi), match => {
+    const url = new URL(match[2], 'https://app.example.test/' + path.relative(frontend, file));
+    return { path: url.pathname, version: url.searchParams.get('v'), attributes: match[1] + match[3] };
   });
 }
 
@@ -75,11 +85,7 @@ test('all AuthManager preloads and scripts use a single revision newer than the 
 test('page trackers load the credential and visitor owners before tracking', () => {
   const revisions = new Set();
   for (const file of htmlFiles(frontend)) {
-    const source = fs.readFileSync(file, 'utf8');
-    const scripts = Array.from(source.matchAll(/<script\b([^>]*?)\bsrc=["']([^"']+)["']([^>]*)>/gi), match => {
-      const url = new URL(match[2], 'https://app.example.test/');
-      return { path: url.pathname, version: url.searchParams.get('v'), attributes: match[1] + match[3] };
-    });
+    const scripts = pageScripts(file);
     const tracker = scripts.findIndex(entry => entry.path === '/js/page-tracker.js');
     if (tracker < 0) continue;
     for (const dependency of ['/js/auth-manager.js', '/js/visitor-context.js']) {
@@ -90,4 +96,24 @@ test('page trackers load the credential and visitor owners before tracking', () 
     revisions.add(scripts[tracker].version);
   }
   assert.equal(revisions.size, 1);
+});
+
+test('shared dictionary loads after AuthManager and uses the worker asset revision', () => {
+  const revisions = new Set();
+  for (const file of htmlFiles(frontend)) {
+    const scripts = pageScripts(file);
+    const lookup = scripts.findIndex(entry => entry.path === '/shared/dictionary-lookup.js');
+    const consumer = scripts.findIndex(entry => ['/js/mobile-power-app.js', '/js/practice/voice-chat-coach.js'].includes(entry.path));
+    assert.ok(consumer < 0 || (lookup >= 0 && lookup < consumer), file);
+    assert.ok(!scripts.some(entry => entry.path === '/shared/dictionary-util.js'), file);
+    if (lookup < 0) continue;
+    const manager = scripts.findIndex(entry => entry.path === '/js/auth-manager.js');
+    assert.ok(manager >= 0 && manager < lookup, file);
+    revisions.add(scripts[lookup].version);
+  }
+  assert.equal(revisions.size, 1);
+  const [revision] = revisions;
+  const worker = fs.readFileSync(path.join(frontend, 'sw.js'), 'utf8');
+  assert.ok(worker.includes('./shared/dictionary-lookup.js?v=' + revision));
+  assert.ok(!worker.includes('/shared/dictionary-util.js'));
 });
