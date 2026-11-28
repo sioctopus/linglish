@@ -81,3 +81,13 @@ Some mobile readers explicitly selected persistent storage. A non-remembered acc
 All six pages already load `AuthManager` before their page scripts. Each migrated caller uses it before its existing requests. The page-specific clients keep their endpoint, request and response policies. The older vocabulary page still collects its list credential on startup and resolves its speech request credential separately. Long-lived page state and request retries have their own migration scope.
 
 The shared gamification and tracking scripts also run on desktop and still need their own checks. The boundary test covers ten migrated mobile readers. The loopback browser verifies that League, Today, Treasure and Stats send the session credential and leave durable access storage empty. Revised source and preload URLs are checked in the asset suite.
+
+## 009. Page tracking shares the browser session and visitor identity
+
+**Status:** Implemented for all 19 page-tracker consumers.
+
+The tracker read two credential aliases and often had no visitor context. We kept the existing endpoints and event names because they carry different anonymous and authenticated payloads. The tracker now reads the credential through `AuthManager`, keeps the existing local guest flag and uses the shared visitor context on all its pages. Desktop practice loads the manager with `defer`, and its tracker runs after DOM readiness.
+
+The browser case exercises the same visitor ID through an anonymous visit, an account with a session-only access alias and a guest-account visit. A source-level check verifies prerequisite script ordering and the tracking revision. Repository and history searches found no caller or active asset reference for the separate learning activity tracker, which was removed. Live retention endpoints and their callers remain in place.
+
+The XP client also reads raw storage. Its unscoped cache and the server's per-account XP import make expanding sync to new credential tiers an attribution decision. Its existing behavior remains until that persisted-state contract is verified.

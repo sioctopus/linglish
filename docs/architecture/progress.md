@@ -57,3 +57,9 @@ Migrated all six identified page-specific readers to `AuthManager`. League no lo
 The browser check reproduced the League failure before migration, then verified authenticated requests and session-only storage across four pages. The independent review checked script order and cache versions and prompted correction of the League response fixture. The backend suite passed 1,518 tests with 36 skipped, and all 47 browser checks passed. The finalized browser fixture passed in a separate run that also checked for uncaught page errors.
 
 The next shared-script slice can start with page tracking and gamification. The initial HTML inventory found `AuthManager` on all 19 direct page-tracker consumers and all five gamification consumers. Confirm executable script ordering and anonymous and authenticated behavior before removing their raw credential reads. Guest sign-out, dictionaries and the reader/practice controllers have separate state and compatibility contracts to verify.
+
+## Batch 9. Browser page-visit attribution
+
+The page tracker uses the central access manager and visitor context. All 19 consumer pages now load both owners. The two existing request shapes and guest category are preserved. Removed the unused learning tracker after checking page imports, service worker assets and repository history.
+
+The backend suite passed 1,519 tests with 36 skipped. All 48 browser checks passed, including anonymous, session-only and guest visits in the same browser context. The browser test initially reproduced missing attribution. The new source gate checks dependencies and the common cache revision. XP storage and import attribution are recorded separately in the task pool.

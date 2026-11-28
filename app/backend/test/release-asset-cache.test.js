@@ -19,6 +19,7 @@ const correctedAssets = new Set([
   '/js/pages/mobile-league.js',
   '/mobile-stats.js',
   '/mobile-treasure.js',
+  '/js/page-tracker.js',
   '/i18n.js',
 ]);
 
@@ -67,6 +68,26 @@ test('all AuthManager preloads and scripts use a single revision newer than the 
         path.relative(frontend, file) + ' must expire cached access storage code');
       revisions.add(revision);
     }
+  }
+  assert.equal(revisions.size, 1);
+});
+
+test('page trackers load the credential and visitor owners before tracking', () => {
+  const revisions = new Set();
+  for (const file of htmlFiles(frontend)) {
+    const source = fs.readFileSync(file, 'utf8');
+    const scripts = Array.from(source.matchAll(/<script\b([^>]*?)\bsrc=["']([^"']+)["']([^>]*)>/gi), match => {
+      const url = new URL(match[2], 'https://app.example.test/');
+      return { path: url.pathname, version: url.searchParams.get('v'), attributes: match[1] + match[3] };
+    });
+    const tracker = scripts.findIndex(entry => entry.path === '/js/page-tracker.js');
+    if (tracker < 0) continue;
+    for (const dependency of ['/js/auth-manager.js', '/js/visitor-context.js']) {
+      const index = scripts.findIndex(entry => entry.path === dependency);
+      assert.ok(index >= 0 && index < tracker && !/\basync\b/i.test(scripts[index].attributes),
+        path.relative(frontend, file) + ' must load ' + dependency + ' before the tracker');
+    }
+    revisions.add(scripts[tracker].version);
   }
   assert.equal(revisions.size, 1);
 });

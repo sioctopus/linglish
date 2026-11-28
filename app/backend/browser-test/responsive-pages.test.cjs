@@ -451,3 +451,49 @@ test('mobile learning pages use a session-only credential for their requests', {
     assert.deepEqual(pageErrors, [], pagePath);
   }
 });
+
+test('page visits preserve one visitor ID from anonymous to session-only and guest access', { timeout: 30000 }, async (t) => {
+  const context = await browser.newContext({ ...devices['iPhone 14'], serviceWorkers: 'block' });
+  t.after(() => context.close());
+  const payload = Buffer.from(JSON.stringify({ sub: 'fixture', exp: 4102444800 })).toString('base64url');
+  const token = 'eyJhbGciOiJub25lIn0.' + payload + '.fixture';
+  await context.addInitScript(({ origin, token }) => {
+    window.API_BASE = origin;
+    const mode = new URLSearchParams(location.search).get('fixture');
+    if (mode === 'anonymous') sessionStorage.removeItem('linglish_token');
+    else sessionStorage.setItem('linglish_token', token);
+    if (mode === 'guest') localStorage.setItem('is_guest', 'true');
+    else localStorage.removeItem('is_guest');
+  }, { origin, token });
+  await context.route('**/*', route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin !== origin) return route.abort();
+    if (['fetch', 'xhr'].includes(request.resourceType()) && !/\.(js|css|html|json)$/.test(url.pathname)) {
+      return route.fulfill({ json: { items: [] } });
+    }
+    return route.continue();
+  });
+
+  const page = await context.newPage();
+  let visitorId;
+  for (const mode of ['anonymous', 'account', 'guest']) {
+    const [visit] = await Promise.all([
+      page.waitForRequest(req => req.method() === 'POST' &&
+        ['/events', '/track/page-visit'].includes(new URL(req.url()).pathname), { timeout: 7000 }),
+      page.goto(origin + '/mobile-stats.html?fixture=' + mode),
+    ]);
+    const body = visit.postDataJSON();
+    visitorId ||= body.visitor_id;
+    assert.match(visitorId || '', /^llv_[A-Za-z0-9_-]{12,64}$/);
+    assert.equal(body.visitor_id, visitorId);
+    assert.equal(body.properties.visitor_id, visitorId);
+    assert.equal(new URL(visit.url()).pathname, mode === 'anonymous' ? '/track/page-visit' : '/events');
+    assert.equal(visit.headers().authorization, mode === 'anonymous' ? undefined : 'Bearer ' + token);
+    if (mode === 'anonymous') assert.equal(body.page, 'mobile-stats');
+    else {
+      assert.equal(body.event_name, mode === 'guest' ? 'guest_visit' : 'page_visit');
+      assert.equal(body.properties.page, 'mobile-stats');
+    }
+  }
+});

@@ -23,10 +23,17 @@
     return payload;
   }
 
+  function visitEventName() {
+    try {
+      if (window.localStorage.getItem('is_guest') === 'true') return 'guest_visit';
+    } catch (_) {}
+    return 'page_visit';
+  }
+
   // 记录页面访问
   async function trackPageVisit() {
     try {
-      const token = localStorage.getItem('linglish_token') || sessionStorage.getItem('authToken');
+      const token = window.AuthManager?.getToken();
       if (!token) {
         // 无token时使用 /track/page-visit 端点（支持游客）
         await fetch('/track/page-visit', {
@@ -42,7 +49,6 @@
       }
 
       // 有token时使用 /events 端点
-      const isGuest = localStorage.getItem('is_guest') === 'true';
       await fetch('/events', {
         method: 'POST',
         headers: {
@@ -50,7 +56,7 @@
           'Authorization': `Bearer ${token}`
         },
         body: JSON.stringify(decorateEvent({
-          event_name: isGuest ? 'guest_visit' : 'page_visit',
+          event_name: visitEventName(),
           properties: {
             page: getPageName(),
             url: window.location.href,
