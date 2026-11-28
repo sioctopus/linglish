@@ -1419,6 +1419,9 @@
     }
 
     const API_BASE = '';
+    const practiceVideos = window.LinglishPracticeVideos.create({
+      getToken: getAuthToken, anonymous: !practiceSessionOwner,
+    });
     const pageParams = new URLSearchParams(window.location.search);
     const shareToken = pageParams.get('share') || pageParams.get('share_token');
     const shareMode = Boolean(shareToken);
@@ -4581,6 +4584,8 @@
     });
 
     async function loadVideoPlayer(rawVideoPath, localVideoPath, localVideoStatus) {
+      const canOpen = () => isShareMode() || practiceVideos.canLoad();
+      if (!canOpen()) return;
       isYouTubeVideo = isYouTubeUrl(rawVideoPath);
       if (isYouTubeVideo) {
         if (state.isMainlandUser) {
@@ -4594,10 +4599,10 @@
             try {
               await setProtectedMediaSource(videoPlayer, localVideoPath);
             } catch (_) {
-              updatePracticeFeedback('媒体授权失败，请重试', '#dc2626');
+              if (canOpen()) updatePracticeFeedback('媒体授权失败，请重试', '#dc2626');
               return;
             }
-            videoPlayer.load();
+            if (canOpen()) videoPlayer.load();
             return;
           }
           videoPlayer.style.display = 'none';
@@ -4655,7 +4660,11 @@
         } catch (err) {
           console.warn('[YouTube] Failed to load API:', err);
           youtubePlayerInitializing = false;
-          updatePracticeFeedback('YouTube API 加载失败，但字幕已加载', '#f59e0b');
+          if (canOpen()) updatePracticeFeedback('YouTube API 加载失败，但字幕已加载', '#f59e0b');
+          return;
+        }
+        if (!canOpen()) {
+          youtubePlayerInitializing = false;
           return;
         }
 
@@ -4685,11 +4694,13 @@
           events: {
             onReady: () => {
               youtubePlayerInitializing = false;
+              if (!canOpen()) return;
               if (playOverlay) playOverlay.style.display = 'none';
               updatePracticeFeedback('YouTube视频已加载');
               startYouTubeTimeUpdatePolling();
             },
             onStateChange: (event) => {
+              if (!canOpen()) return;
               if (event.data === 0) {
                 stopYouTubeTimeUpdatePolling();
               } else if (event.data === 1) {
@@ -4701,7 +4712,7 @@
             onError: (event) => {
               console.error('[YouTube] Player error:', event.data);
               youtubePlayerInitializing = false;
-              updatePracticeFeedback('YouTube视频加载失败');
+              if (canOpen()) updatePracticeFeedback('YouTube视频加载失败');
             }
           }
         });
@@ -4716,10 +4727,10 @@
       try {
         await setProtectedMediaSource(videoPlayer, rawVideoPath);
       } catch (_) {
-        updatePracticeFeedback('媒体授权失败，请重试', '#dc2626');
+        if (canOpen()) updatePracticeFeedback('媒体授权失败，请重试', '#dc2626');
         return;
       }
-      videoPlayer.load();
+      if (canOpen()) videoPlayer.load();
     }
 
     async function fetchPracticeRecordings(videoId, speaker = null) {
@@ -9412,7 +9423,6 @@
     let currentSearchQuery = '';
     let tagFiltersExpanded = false;
     let allVideoList = [];
-    let practiceCatalog = [];
 
     async function showVideoSelectModal(videoList, defaultLevel = null) {
       const modal = document.getElementById('video-select-modal');
@@ -10415,7 +10425,7 @@
         return;
       }
       const requestedId = selection && selection.id != null ? String(selection.id) : pageParams.get('videoId');
-      const token = getAuthToken();
+      if (!practiceVideos.canLoad()) return;
       // 获取用户默认难度级别（URL参数 > localStorage > null）
       let defaultLevel = null;
       try {
@@ -10426,8 +10436,6 @@
       defaultLevel = (defaultLevel || '').toString().trim().toLowerCase();
       if (!coarseDifficulty(defaultLevel)) defaultLevel = null;
       else defaultLevel = coarseDifficulty(defaultLevel);
-
-      const headers = token ? { 'Authorization': `Bearer ${token}` } : {};
 
       // 检测是否是国内用户（用于跳过YouTube API）——与视频列表并行加载，
       // 仅在 loadVideoPlayer 之前 await（state.isMainlandUser 在那之前不会被读取）
@@ -10443,64 +10451,38 @@
         }
       })();
 
-      let videoList = [];
-      let videoListFailed = false;
+      let videoList;
       try {
-        // 始终加载全部视频，然后在客户端筛选
-        const res = await fetch(`${API_BASE}/video-resources?lite=1`, { headers });
-        if (res.ok) {
-          const data = await res.json();
-          videoList = data.items || [];
-        } else {
-          videoListFailed = true;
-        }
+        videoList = await practiceVideos.loadList();
       } catch (err) {
         console.warn('Failed to load video list:', err);
-        videoListFailed = true;
       }
-      practiceCatalog = videoList;
-
-      // 视频列表加载失败且无法继续时，明确报错（由 init 错误处理统一展示重试入口）
-      if (videoListFailed && !videoList.length && !requestedId) {
+      if (!practiceVideos.canLoad()) return;
+      if (!videoList && !requestedId) {
         throw new Error('视频列表加载失败，请检查网络后重试。');
       }
-
-      // 如果没有指定videoId，显示选择列表
-      if (!requestedId && videoList.length > 0) {
+      videoList = videoList || [];
+      if (!requestedId && videoList.length) {
         await showVideoSelectModal(videoList, defaultLevel);
         return;
       }
 
-      let chosen = null;
-      if (requestedId) {
-        chosen = videoList.find((v) => `${v.id}` === `${requestedId}`);
-        if (!chosen) {
-          try {
-            const detailRes = await fetch(`${API_BASE}/video-resources/${encodeURIComponent(String(requestedId))}`, { headers });
-            if (detailRes.ok) {
-              chosen = await detailRes.json();
-            }
-          } catch (err) {
-            console.warn('Failed to load requested video:', err);
-          }
-        }
-        if (!chosen) {
-          updatePracticeFeedback('找不到该视频，请确认链接是否正确。', '#dc2626');
-          return;
-        }
+      let selectedVideo;
+      try {
+        selectedVideo = await practiceVideos.selectVideo(videoList, requestedId);
+      } catch (err) {
+        console.warn('Failed to load requested video:', err);
       }
-      if (!chosen) {
-        chosen = videoList[0];
-      }
-
-      if (!chosen) {
+      if (!practiceVideos.canLoad()) return;
+      if (!selectedVideo) {
+        if (requestedId) throw new Error('找不到该视频，请确认链接是否正确。');
         const emptyError = new Error('还没有可练习的视频');
         emptyError.code = 'empty';
         throw emptyError;
       }
 
-      state.videoId = chosen.id;
-      window.LinglishStudyVideoId = /^\d+$/.test(String(chosen.id)) ? String(chosen.id) : '';
+      state.videoId = selectedVideo.id;
+      window.LinglishStudyVideoId = /^\d+$/.test(String(state.videoId)) ? String(state.videoId) : '';
       window.LinglishStudyMedia = null;
       document.querySelector('.video-player-container')?.classList.remove('is-empty');
       audioModeManager.cleanup(videoPlayer);
@@ -10521,53 +10503,11 @@
         updateAudioModeButtons();
       })();
 
-      if (!Array.isArray(chosen.transcript_segments) || !chosen.transcript_segments.length) {
-        try {
-          const detailRes = await fetch(`${API_BASE}/video-resources/${state.videoId}`, { headers });
-          if (detailRes.ok) {
-            const detail = await detailRes.json();
-            chosen = { ...chosen, ...detail };
-          }
-        } catch (err) {
-          console.warn('Failed to load video detail:', err);
-        }
-      }
-
+      const material = await selectedVideo.load();
+      if (!material || !practiceVideos.canLoad()) return;
+      const { video: chosen, segments } = material;
       state.videoData = chosen;
-      state.currentSegments = Array.isArray(chosen.transcript_segments)
-        ? chosen.transcript_segments.map((seg, idx) => ({
-          ...seg,
-          index: seg.index != null ? seg.index : idx,
-        }))
-        : [];
-
-      if (!state.currentSegments.length) {
-        const fallbackResponse = await fetch(`${API_BASE}/video-resources/${state.videoId}/transcript`, { headers });
-        if (fallbackResponse.ok) {
-          const fallbackTranscript = await fallbackResponse.json();
-          state.currentSegments = Array.isArray(fallbackTranscript.segments)
-            ? fallbackTranscript.segments.map((seg, idx) => ({
-              ...seg,
-              index: seg.index != null ? seg.index : idx,
-            }))
-            : [];
-        } else if (chosen && chosen.transcript_segments_url) {
-          try {
-            const altRes = await fetch(`${API_BASE}${chosen.transcript_segments_url}`, { headers });
-            if (altRes.ok) {
-              const altData = await altRes.json();
-              state.currentSegments = Array.isArray(altData.segments)
-                ? altData.segments.map((seg, idx) => ({
-                  ...seg,
-                  index: seg.index != null ? seg.index : idx,
-                }))
-                : [];
-            }
-          } catch (err) {
-            console.warn('Unable to load transcript segments from alt url:', err);
-          }
-        }
-      }
+      state.currentSegments = segments;
 
       // Keep segmentation consistent with the video reader:
       // - Preserve good 2~4s caption lines (avoid over-merging into long sentences)
@@ -10608,22 +10548,22 @@
           // 3. 只合并明显不完整的句子（以悬挂词结尾的、太短的片段）
           state.currentSegments = mergeCaptionFragmentsToSentences(state.currentSegments);
           // 4. 按波形静音段做轻量切句（不跨越字幕边界）
-          state.currentSegments = await splitSegmentsByWaveformSilence(state.currentSegments);
+          const refined = await splitSegmentsByWaveformSilence(state.currentSegments);
+          if (!practiceVideos.canLoad()) return;
           // 5. 最终规范化
-          state.currentSegments = normalizeAndDedupPracticeSegments(state.currentSegments, { dedupBoundaryWords: false });
+          state.currentSegments = normalizeAndDedupPracticeSegments(refined, { dedupBoundaryWords: false });
         }
-
-        state.currentSegments.slice(0, 5).forEach((s, i) => {
-        });
       }
 
       rebuildSegmentRoleMap();
 
       // loadVideoPlayer 内部会读取 state.isMainlandUser，确保检测已完成
       await mainlandCheckPromise;
+      if (!practiceVideos.canLoad()) return;
 
       const rawVideoPath = chosen.video_path || '';
       await loadVideoPlayer(rawVideoPath, chosen.local_video_path, chosen.local_video_status);
+      if (!practiceVideos.canLoad()) return;
 
       renderPracticeLines();
       renderPracticeCurrentLine();
@@ -11647,6 +11587,7 @@
     async function initPracticeData() {
       updatePracticeFeedback('正在加载视频数据...');
       await loadVideoData();
+      if (!isShareMode() && !practiceVideos.canLoad()) return;
       updatePracticeHint();
       updatePracticeFeedback('');
       applyPronunciationFocusDeepLink().catch(() => {});

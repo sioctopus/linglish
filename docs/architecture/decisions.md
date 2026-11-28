@@ -239,3 +239,11 @@ The experimental practice graph did not link even in the first public revision. 
 The old HTML path now delegates to the existing device classifier and preserves its query and fragment in the navigation. Desktop-only share, assessment focus and external media handoffs select the desktop controller on any device. The remaining entries use the compact controller on phones and tablets and the desktop controller on desktop. Existing normalization in the destination remains in effect.
 
 Removed 11 experiment scripts and four private stylesheets. Their URLs use the static 404 path. The original HTML remains as the compatibility entry. Source checks forbid loading the deleted asset trees. The tests for protected-media URLs apply to actual consumers, and the shared client's external-URL test remains in place.
+
+## 025. Both practice layouts use one video catalogue
+
+The route returns catalogue items, a nested video-detail record, and a transcript linked to its video ID. Desktop assigned the entire detail envelope when a video was absent from the list. Both controllers merged the envelope into their catalogue summary, leaving the real caption rows nested. The browser reproduced the failure with the server's actual response shapes.
+
+Patching the individual decoders would leave selection, retries and alias handling spread across the two layouts and the mobile picker. The shared client now owns these rules. Each selection exposes its video ID before loading material so desktop can still start recording and caption reads in parallel. Mobile retains its level or recommendation query and the full-list fallback. Desktop retains its full list, anonymous reads and independent share and external media paths.
+
+Each protected request checks its originating session before dispatch and after response decoding. A later request can use refreshed access for that session. Anonymous catalogue reads omit credentials. Late errors and delayed YouTube initialization stop once the opening session is replaced. The server's serializers have no producer for the alternate transcript URL, so both obsolete branches were removed. Existing captions keep their indices when malformed entries are skipped. Asset tests enforce script ordering and keep catalogue endpoint strings out of the controllers.

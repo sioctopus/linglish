@@ -197,3 +197,11 @@ Integrated public main at `a5ec0b9` (PR 15). Kept the current AuthManager asset 
 Independent review identified optional server cookie authentication on the visitor tracking route. A Chromium fixture added an HttpOnly account cookie after the starter opened. The original public request carried it. Visitor events now omit credentials, and Today stops emitting events from an old account-owned page if it loses that session. The final browser journey verifies that ordinary navigation carries the cookie, both events omit it, and their visitor IDs match.
 
 All 1,581 backend tests and 77 browser checks passed, with 36 backend skips. The next catalogue trace reproduced a desktop selection failing to unwrap the backend's video-detail envelope when the selected video is absent from the list.
+
+## Batch 25. Unify practice video selection and transcript loading
+
+Both practice layouts and the mobile picker now share the catalogue client. It decodes the server's video-detail envelope, checks that the detail and fallback transcript belong to the selected video, and restores the intended captions when the list supplies only a summary. The desktop controller keeps recording and caption loads parallel. Removed both copies of an alternate transcript field with no server producer and the unused desktop catalogue variable.
+
+The client accepts access renewal within the opening session and ignores late results and errors after account replacement. Anonymous desktop catalogue reads omit credentials. Both practice pages skip a delayed YouTube mount if the opening session changes. Share and external practice entry contracts remain available.
+
+Independent review passed. The final backend run passed 1,587 tests with 36 skips. The final browser run passed 83 of 85 checks. Two navigation timeouts passed on a focused rerun alongside all 14 practice journeys. The open tag synchronization and historical recording ownership work remains in the task pool.

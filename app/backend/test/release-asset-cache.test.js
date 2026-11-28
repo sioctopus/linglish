@@ -120,13 +120,16 @@ test('active practice entry points load AuthManager before using page-scoped acc
     const html = fs.readFileSync(file, 'utf8');
     const scripts = pageScripts(file);
     const manager = scripts.findIndex(script => script.path === '/js/auth-manager.js');
+    const catalogue = scripts.findIndex(script => script.path === '/js/practice/video-catalogue.js');
     const index = scripts.findIndex(script => script.path === entry);
-    assert.ok(manager >= 0 && index > manager, page);
+    assert.ok(manager >= 0 && catalogue > manager && index > catalogue, page);
     assert.match(html, /<script src="\.\/js\/auth-manager\.js\?v=\d+"><\/script>/, page);
-    assert.equal(scripts[index].version, '2026112717');
+    assert.equal(scripts[catalogue].version, '2026112718');
+    assert.equal(scripts[index].version, '2026112718');
     const source = fs.readFileSync(path.join(frontend, entry), 'utf8');
     assert.match(source, /getTokenForSession\(practiceSessionOwner\)/, page);
     assert.doesNotMatch(source, /['"](?:authToken|linglish_token|linglish_refresh_token)['"]/, page);
+    assert.doesNotMatch(source, /\/video-resources\?lite|\/video-resources\/[^\n]+\/transcript|transcript_segments_url/, page);
   }
 });
 

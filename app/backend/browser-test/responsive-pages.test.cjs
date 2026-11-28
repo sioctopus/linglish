@@ -1099,6 +1099,67 @@ test('landing shows a cookie-backed account and waits for managed sign-out', { t
   await page.locator('#hero-starter').waitFor({ state: 'visible' });
 });
 
+for (const [filename, width] of [['practice-session.html', 393], ['practice-session-desktop.html', 1280]]) {
+  for (const scenario of ['unlisted', 'summary', 'transcript']) {
+    test(`${filename} opens the requested video from the ${scenario} response`, { timeout: 12000 }, async (t) => {
+      const context = await contextFor(t, width, 800);
+      const chosen = { ...video, id: 37, title: 'The requested practice video' };
+      let detailRequests = 0;
+      let transcriptRequests = 0;
+      await context.route(url => url.pathname === '/video-resources', route => {
+        const items = scenario === 'unlisted'
+          ? [video] : [{ ...chosen, title: 'Catalogue summary', transcript_segments: undefined }];
+        return route.fulfill({ json: { items } });
+      });
+      await context.route('**/video-resources/37', route => {
+        detailRequests++;
+        return route.fulfill({ json: {
+          video: { ...chosen, transcript_segments: scenario === 'transcript' ? [] : captions },
+          isMainlandUser: false,
+        } });
+      });
+      await context.route('**/video-resources/37/transcript', route => {
+        transcriptRequests++;
+        return route.fulfill({ json: { videoId: 37, segments: captions } });
+      });
+      const page = await context.newPage();
+      page.setDefaultTimeout(3500);
+      await page.goto(origin + '/' + filename + '?videoId=37&mode=shadowing');
+      await page.waitForFunction(() =>
+        state.videoId === 37 && state.videoData?.title === 'The requested practice video' &&
+        state.currentSegments.some(segment => segment.text.includes('How have you been?')));
+      assert.equal(detailRequests, 1);
+      assert.equal(transcriptRequests, scenario === 'transcript' ? 1 : 0);
+    });
+  }
+
+  test(`${filename} drops a pending YouTube mount after the originating account is replaced`, { timeout: 12000 }, async (t) => {
+    const context = await contextFor(t, width, 800);
+    await context.route(url => url.pathname === '/video-resources', route => route.fulfill({ json: {
+      items: [{ ...video, video_path: 'https://www.youtube.com/watch?v=abcdefghijk' }],
+    } }));
+    const page = await context.newPage();
+    page.setDefaultTimeout(3500);
+    await page.goto(origin + '/' + filename + '?videoId=1&mode=shadowing&segMode=smart', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => youtubePlayerInitializing);
+    const token = 'eyJhbGciOiJub25lIn0.' + Buffer.from(JSON.stringify({
+      sub: 9, sid: 'practice-youtube-replacement', exp: 4102444800,
+    })).toString('base64url') + '.fixture';
+    assert.equal(await page.evaluate(value => AuthManager.saveLogin({ access_token: value }, false), token), true);
+    await page.evaluate(() => {
+      window.YT = { Player: class {
+        constructor() {
+          window.testYouTubeMounted = true;
+          youtubePlayerInitializing = false;
+        }
+      } };
+      window.onYouTubeIframeAPIReady();
+    });
+    await page.waitForFunction(() => !youtubePlayerInitializing);
+    assert.equal(await page.evaluate(() => Boolean(window.testYouTubeMounted)), false);
+  });
+}
+
 for (const [width, query, target, requestPath] of [
   [393, 'videoId=1&mode=dialogue', 'practice-session.html', '/video-resources'],
   [820, 'videoId=1&mode=shadowing', 'practice-session.html', '/video-resources'],
