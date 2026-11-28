@@ -35,32 +35,6 @@ function extractFirstLessonDecision(html) {
   return helper[0];
 }
 
-function executeFirstLessonDecision(helper, state, token, guestCalls) {
-  const getToken = () => token;
-  const startGuestFirstLesson = (event, trigger) => {
-    guestCalls.push({ event, trigger });
-    event.preventDefault();
-  };
-  return new Function('state', 'getToken', 'startGuestFirstLesson', `${helper}; return handleFirstLessonStart;`)(
-    state,
-    getToken,
-    startGuestFirstLesson
-  );
-}
-
-function clickEvent(href) {
-  let defaultPrevented = false;
-  return {
-    currentTarget: { href },
-    preventDefault() {
-      defaultPrevented = true;
-    },
-    get defaultPrevented() {
-      return defaultPrevented;
-    },
-  };
-}
-
 test('today first lesson delegates anonymous, valid, and expired sessions to the shared entry controller', () => {
   const html = fs.readFileSync(todayPath, 'utf8');
   const helper = extractFirstLessonDecision(html);

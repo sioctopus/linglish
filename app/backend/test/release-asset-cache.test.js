@@ -76,8 +76,8 @@ test('all AuthManager preloads and scripts use a single revision newer than the 
       const url = new URL(match[1], 'https://app.example.test/' + path.relative(frontend, file).split(path.sep).join('/'));
       if (url.origin !== 'https://app.example.test' || url.pathname !== '/js/auth-manager.js') continue;
       const revision = url.searchParams.get('v');
-      assert.ok(/^\d{10}$/.test(revision || '') && Number(revision) >= 2026112713,
-        path.relative(frontend, file) + ' must load the current session lifetime policy');
+      assert.ok(/^\d{10}$/.test(revision || '') && Number(revision) >= 2026112714,
+        path.relative(frontend, file) + ' must load the current session ownership policy');
       revisions.add(revision);
     }
   }
@@ -88,6 +88,7 @@ test('auth form and OAuth scripts match the current AuthManager contract', () =>
   const support = new Map([
     ['/js/auth-page.js', 2],
     ['/js/oauth-bootstrap.js', 4],
+    ['/js/first-lesson-entry.js', 3],
   ]);
   const usage = new Map();
   for (const file of htmlFiles(frontend)) {
@@ -97,7 +98,8 @@ test('auth form and OAuth scripts match the current AuthManager contract', () =>
       if (!support.has(script.path)) continue;
       assert.ok(manager >= 0 && manager < index,
         `${path.relative(frontend, file)} must load AuthManager before ${script.path}`);
-      assert.ok(Number(script.version) >= 2026112711, `${script.path} must load the current auth flow`);
+      const currentRevision = script.path === '/js/first-lesson-entry.js' ? 2026112714 : 2026112711;
+      assert.ok(Number(script.version) >= currentRevision, `${script.path} must load the current auth flow`);
       usage.set(script.path, (usage.get(script.path) || 0) + 1);
     }
   }

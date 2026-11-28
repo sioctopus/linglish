@@ -133,3 +133,11 @@ Removed the mutable refresh lifetime flag. Credential reads carry the observed s
 Independent review traced renewal to the backend device check and found that denied Web Storage could cause the browser to generate a different device on reload. The browser now restores the issued device from the stored refresh when no durable ID is available. The Chromium case rejects a mismatched device header or body and confirms that a rejected password attempt before renewal does not change the device. It also verifies the actual Cookie expiry and local clearance.
 
 The backend suite passed 1,560 tests with 36 skips. All 55 browser checks passed, and all 89 manager loads use the latest asset revision. The next ownership slice is the remaining homepage and first-lesson credential fallbacks.
+
+## Batch 19. Account ownership across learning entry
+
+Landing, Today and first-lesson entry now use the same credential owner. First-lesson selection waits for usable renewed access, retains the anonymous starter and scopes telemetry to the session that began the action. Today uses current access for its original session and accepts plan results only while that session still owns the page action. Obsolete guest entry code was removed.
+
+The browser tests reproduced two user-visible failures. Landing ignored Cookie-only accounts, and Today cleared a newer sign-in when a held request from the previous account returned 401. The review also caught a ban received after request replay and fallback analytics using a replacement account. Updated tests verify same-session ban handling, exact rejected-access ownership, Cookie sign-out, and anonymous attribution after replacement.
+
+The backend suite passed 1,567 tests with 36 skips. All 57 browser checks passed. The asset gates cover the manager and all three first-lesson consumers. The next entry scope is the device router, onboarding and desktop analytics.

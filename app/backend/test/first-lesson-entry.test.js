@@ -8,6 +8,14 @@ const modulePath = path.join(frontend, 'js/first-lesson-entry.js');
 const landingPath = path.join(frontend, 'landing.html');
 const todayPath = path.join(frontend, 'today.html');
 
+test('the landing, Today and first-lesson entry use managed credentials without raw access aliases', () => {
+  for (const file of [landingPath, todayPath, modulePath]) {
+    const source = fs.readFileSync(file, 'utf8');
+    assert.doesNotMatch(source, /['"](?:authToken|linglish_token|linglish_refresh_token)['"]/);
+    assert.match(source, /AuthManager/);
+  }
+});
+
 function createStorage(initial = {}) {
   const values = new Map(Object.entries(initial));
   return {
@@ -33,6 +41,7 @@ function createEnvironment(options = {}) {
   const destinations = [];
   const visitorId = options.visitorId || 'llv_existingvisitor12';
   let currentToken = options.token || null;
+  const sessionTokens = new Set(options.token ? [options.token] : []);
   let guestCount = 0;
   let videoRequestCount = 0;
   let profileRequestCount = 0;
@@ -51,6 +60,14 @@ function createEnvironment(options = {}) {
     LinglishVisitor: { getId: () => visitorId },
     AuthManager: {
       getToken() { return currentToken; },
+      async ensureSession() {
+        if (options.renew) {
+          currentToken = await options.renew();
+          sessionTokens.add(currentToken);
+        }
+        return currentToken;
+      },
+      getTokenForSession(owner) { return owner && sessionTokens.has(owner) ? currentToken : null; },
       isTokenExpired(token) { return token === 'expired-token'; },
       async clearToken() {
         clearCount += 1;
@@ -58,7 +75,14 @@ function createEnvironment(options = {}) {
         localStorage.removeItem('linglish_token');
         localStorage.removeItem('authToken');
       },
-      async setToken(token) { currentToken = token; },
+      async setToken(token) {
+        currentToken = token;
+        sessionTokens.clear();
+        sessionTokens.add(token);
+      },
+      async discardRejectedAccess(token, status) {
+        if (token === currentToken && status === 401) await this.clearToken();
+      },
     },
     fetch: async (url, requestOptions = {}) => {
       requests.push({ url, options: requestOptions });
@@ -68,6 +92,7 @@ function createEnvironment(options = {}) {
       }
       if (url === '/auth/profile') {
         profileRequestCount += 1;
+        if (options.fetchProfile) return options.fetchProfile();
         if (options.firstProfileStatus === 401 && profileRequestCount === 1) {
           return response(401, { message: 'TOKEN_REVOKED' });
         }
@@ -140,7 +165,7 @@ test('anonymous entry opens the built-in starter without requiring an account', 
   assert.deepEqual(destinations, ['./today.html?from=landing_first_lesson&starter=1']);
 });
 
-test('an expired stored account token opens the anonymous starter without a guest token', async () => {
+test('transient renewal failure opens the starter without deleting a recoverable session', async () => {
   const entry = require(modulePath);
   const { environment, requests, destinations, getToken } = createEnvironment({
     token: 'expired-token',
@@ -152,8 +177,53 @@ test('an expired stored account token opens the anonymous starter without a gues
 
   assert.equal(requests.filter((request) => request.url === '/auth/guest').length, 0);
   assert.equal(requests.filter((request) => request.url === '/video-resources?lite=1').length, 0);
-  assert.equal(getToken(), null);
+  assert.equal(getToken(), 'expired-token');
   assert.deepEqual(destinations, ['./today.html?from=landing_first_lesson&starter=1']);
+});
+
+test('first lesson waits for the credential owner to renew expired access', async () => {
+  const entry = require(modulePath);
+  const { environment, requests, destinations, getClearCount } = createEnvironment({
+    token: 'expired-token',
+    local: { linglish_token: 'expired-token' },
+    renew: async () => 'renewed-token',
+  });
+  await entry.createFirstLessonEntry(environment).start({ source: 'landing_first_lesson' });
+  assert.equal(getClearCount(), 0);
+  assert.equal(requests.find(request => request.url === '/auth/profile')?.options.headers.Authorization, 'Bearer renewed-token');
+  assert.match(destinations[0], /video-reader-desktop\.html/);
+});
+
+test('first lesson treats the manager as authoritative despite obsolete stored aliases', async () => {
+  const entry = require(modulePath);
+  const { environment, requests, destinations } = createEnvironment({
+    local: { linglish_token: 'obsolete-token' },
+  });
+  await entry.createFirstLessonEntry(environment).start({ source: 'landing_first_lesson' });
+  assert.equal(requests.some(request => request.url === '/auth/profile'), false);
+  assert.deepEqual(destinations, ['./today.html?from=landing_first_lesson&starter=1']);
+});
+
+test('a held first-lesson 401 cannot clear an account that replaced the request owner', async () => {
+  let release;
+  let started;
+  const pending = new Promise(resolve => { release = resolve; });
+  const profileStarted = new Promise(resolve => { started = resolve; });
+  const { environment, requests, getToken, destinations } = createEnvironment({
+    token: 'previous-token',
+    fetchProfile() { started(); return pending; },
+  });
+  const working = require(modulePath).createFirstLessonEntry(environment).start();
+  await profileStarted;
+  await environment.AuthManager.setToken('replacement-token');
+  release(response(401, { message: 'TOKEN_REVOKED' }));
+  await working;
+  assert.equal(getToken(), 'replacement-token');
+  assert.equal(requests.some(request => request.url.startsWith('/video-resources')), false);
+  assert.deepEqual(destinations, ['./today.html?from=landing_first_lesson&starter=1']);
+  const starterEvent = requests.find(request => request.url === '/track/event'
+    && JSON.parse(request.options.body).event_name === 'first_lesson_starter_ready');
+  assert.equal(starterEvent?.options.headers.Authorization, undefined);
 });
 
 test('a 401 during preselection opens the anonymous starter without creating a guest', async () => {
@@ -275,7 +345,7 @@ test('an empty video result stays on the entry page and leaves a retryable trigg
 
 test('a quiet landing failure keeps the original button label', async () => {
   const entry = require(modulePath);
-  const { environment, destinations } = createEnvironment({ token: 'valid-token', videoPayload: { items: [] } });
+  const { environment, destinations, requests } = createEnvironment({ token: 'valid-token', videoPayload: { items: [] } });
   const trigger = {
     textContent: '免注册练 3 句',
     dataset: {},
@@ -295,6 +365,9 @@ test('a quiet landing failure keeps the original button label', async () => {
 
   assert.deepEqual(destinations, []);
   assert.equal(trigger.textContent, '免注册练 3 句');
+  const errorEvent = requests.find(request => request.url === '/track/event'
+    && JSON.parse(request.options.body).event_name === 'first_lesson_entry_error');
+  assert.equal(errorEvent?.options.headers.Authorization, 'Bearer valid-token');
 });
 
 test('Landing uses the shared first lesson entry for both product CTAs and preserves login routing', () => {
@@ -308,7 +381,7 @@ test('Landing uses the shared first lesson entry for both product CTAs and prese
   assert.match(html, /starter=1/);
   assert.match(html, /btn-start[\s\S]*?startLandingFirstLesson\(event, 'landing_first_lesson'\)/);
   assert.match(html, /btn-final[\s\S]*?startLandingFirstLesson\(event, 'landing_final_first_lesson'\)/);
-  assert.match(html, /btn-login[\s\S]*?redirect\(true\)/);
+  assert.match(html, /loginBtn.addEventListener\('click', openAccountEntry\)/);
   assert.match(html, /id="account-chip"/);
   assert.match(html, /退出登录/);
   assert.match(html, /account-badge[\s\S]*?href="\.\/membership\.html"/);

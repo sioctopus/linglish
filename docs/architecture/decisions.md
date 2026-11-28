@@ -183,3 +183,13 @@ Reading a refresh credential now yields a value and its lifetime together. The p
 Cookie stores may reject writes silently. Credential writes verify the result before selecting the cookie tier. If the temporary cookie pair cannot be established, the manager removes the partial write and falls back to the available storage policy. With storage denied, page memory continues to support the current document.
 
 Auth requests keep a valid stored device ID. When it is unavailable they reuse the device carried by the current issued refresh credential, then fall back to a page-local ID. This avoids a silent device change on Cookie-only reload or a rejected sign-in attempt. The server still validates the session and device. Loopback Chromium checks the actual Cookie expiry and rejects requests with a different device header or request body.
+
+## 019. Learning entry requests stay with their originating session
+
+**Status:** Implemented for landing, Today and first-lesson selection.
+
+Entry pages previously revived raw aliases or cleared the account currently in storage when an earlier request returned 401. These pages now use AuthManager for reads and rejection handling. The manager supplies rotated access only for the same session. Ordinary 401 clearance requires the exact rejected value and no renewable session. An explicit account ban can clear the same session after a managed replay rotates its access. Permission failures and transient renewal keep otherwise usable browser sessions.
+
+First-lesson selection waits for managed renewal and falls back to the anonymous starter when no usable access exists. Its events and navigation check the initiating session, including after the final response. Today binds plan requests and their results to the displayed account. Landing renders Cookie-backed accounts and delegates explicit sign-out before refreshing the page.
+
+Removed the unused Today guest-video selection and registration handlers. Existing public tracking names remain accepted for older clients. The boundary tests reject raw aliases on the migrated pages, and Chromium verifies the starter journey, Cookie sign-out, and a held Today response after account replacement.

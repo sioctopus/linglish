@@ -407,6 +407,22 @@
             return null;
         },
 
+        getTokenForSession: function (owner) {
+            if (!owner) return null;
+            const current = this.getToken();
+            return sameAccessSession(owner, current) ? current : null;
+        },
+
+        discardRejectedAccess: function (sent, status, data) {
+            const current = readRawAccess();
+            // A managed replay may observe a ban after rotating the access value.
+            const banned = status === 403 && isBanned(data) && sameAccessSession(sent, current);
+            const unrenewable = status === 401 && sent && sent === current && !readRefresh();
+            if (banned || unrenewable) {
+                return this.clearToken({ skipRevoke: true });
+            }
+        },
+
         isTokenExpired: function (token) {
             if (!token || typeof token !== 'string') return true;
             const parts = token.split('.');

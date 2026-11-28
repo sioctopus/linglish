@@ -51,6 +51,7 @@ function loadPage(search = '', options = {}) {
     AuthManager: {
       ready: Promise.resolve(),
       getToken: () => token,
+      getTokenForSession: owner => owner && owner === token ? token : null,
       ensureSession: options.ensureSession || (async () => token),
       isTokenExpired: options.isTokenExpired || (() => false),
       async clearToken(settings) { sessionActions.push({ action: 'clear', ...settings }); token = null; },

@@ -5,12 +5,6 @@
 })(typeof window !== 'undefined' ? window : null, function () {
   'use strict';
 
-  const TOKEN_KEYS = ['linglish_token', 'authToken'];
-
-  function safeGet(storage, key) {
-    try { return storage && storage.getItem(key); } catch (_) { return null; }
-  }
-
   function compact(value, fallback) {
     const text = String(value == null ? '' : value).trim();
     return text || fallback;
@@ -32,46 +26,6 @@
       params.set('videoId', compact(config.videoId, ''));
     }
     return `${route}?${params.toString()}`;
-  }
-
-  function readRawToken(environment) {
-    for (const storage of [environment.localStorage, environment.sessionStorage]) {
-      for (const key of TOKEN_KEYS) {
-        const token = safeGet(storage, key);
-        if (token && token !== 'null' && token !== 'undefined') return token;
-      }
-    }
-    return null;
-  }
-
-  function readUsableToken(environment) {
-    const manager = environment.AuthManager;
-    let token = null;
-    try {
-      if (manager && typeof manager.getToken === 'function') token = manager.getToken();
-    } catch (_) { }
-    if (!token) token = readRawToken(environment);
-    try {
-      if (token && manager && typeof manager.isTokenExpired === 'function' && manager.isTokenExpired(token)) {
-        return null;
-      }
-    } catch (_) {
-      return null;
-    }
-    return token;
-  }
-
-  async function clearToken(environment) {
-    try {
-      if (environment.AuthManager && typeof environment.AuthManager.clearToken === 'function') {
-        await environment.AuthManager.clearToken();
-      }
-    } catch (_) { }
-    for (const storage of [environment.localStorage, environment.sessionStorage]) {
-      for (const key of TOKEN_KEYS) {
-        try { if (storage) storage.removeItem(key); } catch (_) { }
-      }
-    }
   }
 
   function extractItems(payload) {
@@ -152,12 +106,13 @@
       };
     }
 
-    function postEvent(eventName, properties) {
+    function postEvent(eventName, properties, owner) {
       if (typeof environment.fetch !== 'function') return;
       const context = eventContext();
-      const token = readUsableToken(environment);
+      const manager = environment.AuthManager;
+      const token = manager?.getTokenForSession(owner);
       const headers = { 'Content-Type': 'application/json' };
-      if (token) headers.Authorization = `Bearer ${token}`;
+      if (token && !manager.isTokenExpired(token)) headers.Authorization = `Bearer ${token}`;
       environment.fetch('/track/event', {
         method: 'POST',
         headers,
@@ -170,14 +125,20 @@
       }).catch(function () { });
     }
 
-    async function requestJson(url, options) {
-      const response = await environment.fetch(url, options);
+    async function requestJson(url, owner) {
+      const manager = environment.AuthManager;
+      const token = manager?.getTokenForSession(owner);
+      if (!token) throw loginRequiredError();
+      const response = await environment.fetch(url, { headers: { Authorization: `Bearer ${token}` } });
       const payload = await response.json().catch(function () { return {}; });
       if (!response.ok) {
-        const error = new Error(payload.message || `HTTP ${response.status}`);
+        await manager.discardRejectedAccess(token, response.status, payload);
+        if (response.status === 401) throw loginRequiredError();
+        const error = new Error(payload?.message || `HTTP ${response.status}`);
         error.status = response.status;
         throw error;
       }
+      if (!manager.getTokenForSession(owner)) throw loginRequiredError();
       return payload;
     }
 
@@ -193,37 +154,18 @@
       return `./today.html?${params.toString()}`;
     }
 
-    async function ensureToken() {
-      const existing = readUsableToken(environment);
-      if (existing) return existing;
-      if (readRawToken(environment)) await clearToken(environment);
-      throw loginRequiredError();
-    }
-
-    function authenticatedHeaders(token) {
-      return { Authorization: `Bearer ${token}` };
-    }
-
-    async function validateToken(token) {
-      await requestJson('/auth/profile', { headers: authenticatedHeaders(token) });
-    }
-
-    async function resolveVideoId(token, preferredVideoId) {
-      await validateToken(token);
+    async function resolveVideoId(owner, preferredVideoId) {
+      await requestJson('/auth/profile', owner);
       const preferred = compact(preferredVideoId, '');
       if (preferred) {
         try {
-          const payload = await requestJson(`/video-resources/${encodeURIComponent(preferred)}`, {
-            headers: authenticatedHeaders(token),
-          });
+          const payload = await requestJson(`/video-resources/${encodeURIComponent(preferred)}`, owner);
           if (isPlayableFirstLessonVideo(payload && payload.video)) return compact(payload.video.id, '');
         } catch (error) {
           if (!error || error.status !== 404) throw error;
         }
       }
-      const payload = await requestJson('/video-resources?lite=1', {
-        headers: authenticatedHeaders(token),
-      });
+      const payload = await requestJson('/video-resources?lite=1', owner);
       const video = pickFirstLessonVideo(payload);
       return video && video.id ? video.id : null;
     }
@@ -234,18 +176,18 @@
       const trigger = config.trigger || null;
       setTriggerState(trigger, 'loading');
       inFlight = (async function () {
+        const manager = environment.AuthManager;
+        let owner = manager?.getToken();
         const source = compact(config.source, 'landing_first_lesson');
-        postEvent('first_lesson_entry_click', { source });
+        postEvent('first_lesson_entry_click', { source }, owner);
         try {
-          let token = await ensureToken();
-          let videoId;
-          try {
-            videoId = await resolveVideoId(token, config.videoId);
-          } catch (error) {
-            if (!error || error.status !== 401) throw error;
-            await clearToken(environment);
+          const token = await manager?.ensureSession();
+          if (!token || manager.isTokenExpired(token) || (owner && !manager.getTokenForSession(owner))) {
             throw loginRequiredError();
           }
+          owner = token;
+          const videoId = await resolveVideoId(owner, config.videoId);
+          if (!manager.getTokenForSession(owner)) throw loginRequiredError();
           if (!videoId) {
             const error = new Error('FIRST_LESSON_VIDEO_UNAVAILABLE');
             error.code = 'FIRST_LESSON_VIDEO_UNAVAILABLE';
@@ -257,13 +199,13 @@
             level: config.level,
             videoId,
           });
-          postEvent('first_lesson_entry_ready', { source, video_resource_id: videoId });
+          postEvent('first_lesson_entry_ready', { source, video_resource_id: videoId }, owner);
           environment.location.assign(destination);
           return destination;
         } catch (error) {
           if (error && error.code === 'LOGIN_REQUIRED') {
             const destination = anonymousStarterUrl(source);
-            postEvent('first_lesson_starter_ready', { source });
+            postEvent('first_lesson_starter_ready', { source }, owner);
             environment.location.assign(destination);
             inFlight = null;
             return destination;
@@ -275,7 +217,7 @@
             source,
             status: error && error.status || null,
             code: compact(error && (error.code || error.message), 'unknown_error').slice(0, 120),
-          });
+          }, owner);
           inFlight = null;
           throw error;
         }

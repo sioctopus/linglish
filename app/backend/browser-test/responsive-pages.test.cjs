@@ -522,6 +522,99 @@ for (const diagnostic of ['quick-fix.html', 'test-auth.html']) {
   });
 }
 
+test('landing shows a cookie-backed account and waits for managed sign-out', { timeout: 15000 }, async (t) => {
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  t.after(() => context.close());
+  const token = 'eyJhbGciOiJub25lIn0.' + Buffer.from(JSON.stringify({
+    sub: 7, sid: 'landing-cookie-fixture', exp: 4102444800,
+  })).toString('base64url') + '.fixture';
+  await context.addCookies([
+    { name: 'authToken', value: token, url: origin },
+    { name: 'linglish_refresh_token', value: 'fixture-landing-refresh', url: origin },
+  ]);
+  const revocations = [];
+  let mediaDeletes = 0;
+  let releaseMedia;
+  const clearingMedia = new Promise(resolve => { releaseMedia = resolve; });
+  t.after(releaseMedia);
+  await context.route('**/*', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === '/users/me') {
+      assert.equal(request.headers().authorization, 'Bearer ' + token);
+      return route.fulfill({ json: { username: 'Cookie Fixture', membership_type: 'vip' } });
+    }
+    if (url.pathname === '/auth/logout') revocations.push(request.postDataJSON());
+    if (url.pathname === '/auth/media-session') {
+      mediaDeletes += 1;
+      await clearingMedia;
+    }
+    if (request.method() !== 'GET') return route.fulfill({ json: { ok: true } });
+    return route.continue();
+  });
+  const page = await context.newPage();
+  await page.goto(origin + '/landing.html');
+  await page.locator('#account-chip').waitFor({ timeout: 2500 });
+  assert.equal(await page.locator('#account-name').innerText(), 'Cookie Fixture');
+  assert.equal(await page.locator('#hero-starter').isVisible(), false);
+  let reloads = 0;
+  page.on('framenavigated', frame => { if (frame === page.mainFrame()) reloads += 1; });
+  page.on('dialog', dialog => void dialog.accept());
+  const cleanup = page.waitForRequest(req => new URL(req.url()).pathname === '/auth/media-session');
+  await page.locator('#account-logout').click();
+  await cleanup;
+  assert.equal(await page.locator('#account-logout').isDisabled(), true);
+  assert.equal(reloads, 0);
+  const reloaded = page.waitForEvent('framenavigated', frame => frame === page.mainFrame());
+  releaseMedia();
+  await reloaded;
+  await page.locator('#btn-login').waitFor();
+  assert.equal(revocations.length, 1);
+  assert.equal(revocations[0].refresh_token, 'fixture-landing-refresh');
+  assert.equal(mediaDeletes, 1);
+  assert.equal(await page.locator('#hero-starter').isVisible(), true);
+});
+
+test('today leaves a replacement account intact when its previous profile request gets 401', { timeout: 15000 }, async (t) => {
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  t.after(() => context.close());
+  const credential = subject => 'eyJhbGciOiJub25lIn0.' + Buffer.from(JSON.stringify({
+    sub: subject, sid: 'today-fixture-' + subject, exp: 4102444800,
+  })).toString('base64url') + '.fixture';
+  const previous = credential(7);
+  const replacement = credential(9);
+  await context.addInitScript(({ origin, token }) => {
+    window.API_BASE = origin;
+    sessionStorage.setItem('authToken', token);
+  }, { origin, token: previous });
+  let releaseProfile;
+  const pendingProfile = new Promise(resolve => { releaseProfile = resolve; });
+  t.after(releaseProfile);
+  const logouts = [];
+  await context.route('**/*', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === '/users/me') {
+      await pendingProfile;
+      return route.fulfill({ status: 401, json: { message: 'UNAUTHORIZED' } });
+    }
+    if (url.pathname === '/auth/logout') logouts.push(request);
+    if (request.method() !== 'GET') return route.fulfill({ json: { ok: true } });
+    return route.continue();
+  });
+  const page = await context.newPage();
+  const loadingProfile = page.waitForRequest(request => new URL(request.url()).pathname === '/users/me');
+  await page.goto(origin + '/today.html');
+  assert.equal((await loadingProfile).headers().authorization, 'Bearer ' + previous);
+  assert.equal(await page.evaluate(token => AuthManager.saveLogin({ access_token: token }, false), replacement), true);
+  releaseProfile();
+  await page.waitForFunction(() => document.getElementById('auth-action')?.getAttribute('href')?.includes('desktop-auth'));
+  assert.equal(await page.evaluate(() => AuthManager.getToken()), replacement);
+  assert.deepEqual(logouts, []);
+});
+
 test('cookie-only browser renewal preserves an unchecked Remember choice across reload', { timeout: 15000 }, async (t) => {
   const context = await browser.newContext({ serviceWorkers: 'block' });
   t.after(() => context.close());

@@ -19,10 +19,10 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:wght@600;700&family=Manrope:wght@400;600;700;800&display=swap">
   <link rel="stylesheet" href="./styles/tokens.css?v=3">
   <script src="/env.js"></script>
-  <script src="./js/auth-manager.js?v=2026112713"></script>
+  <script src="./js/auth-manager.js?v=2026112714"></script>
 <script src="./js/nav-back.js?v=1"></script>
   <script src="./js/visitor-context.js?v=1"></script>
-  <script src="./js/first-lesson-entry.js?v=2026112701"></script>
+  <script src="./js/first-lesson-entry.js?v=2026112714"></script>
   <script src="./js/video-reader/missed-words.js?v=20261015"></script>
   <script src="./js/starter-sentence.js?v=2026112701"></script>
   <script src="./js/video-reader/first-lesson-progress.js?v=20260822"></script>
@@ -1622,7 +1622,7 @@
     })();
 
     const state = {
-      token: null,
+      accessOwner: null,
       user: null,
       plan: null,
       progress: null,
@@ -1633,7 +1633,6 @@
       weeklyPanelTracked: false,
       firstLessonTracked: false,
       firstLessonCompletionTracked: false,
-      guestFirstLessonLoading: false,
     };
     const COMMITMENT_KEY = 'linglish_next_training_commitment';
     const FIRST_LESSON_COMPLETION_KEY = 'linglish_first_lesson_completion';
@@ -1651,17 +1650,7 @@
     };
 
     function getToken() {
-      try {
-        if (window.AuthManager && typeof window.AuthManager.getToken === 'function') {
-          return window.AuthManager.getToken();
-        }
-      } catch (_) {}
-      try {
-        return localStorage.getItem('linglish_token') || localStorage.getItem('authToken') ||
-          sessionStorage.getItem('linglish_token') || sessionStorage.getItem('authToken') || null;
-      } catch (_) {
-        return null;
-      }
+      return window.AuthManager?.getToken() ?? null;
     }
 
     function hasGuestStorageFlag() {
@@ -1686,7 +1675,7 @@
     function getAudienceMode() {
       if (hasRegisteredAccount()) return 'logged_in';
       if (isTemporaryGuestUser()) return 'guest_token';
-      return state.token ? 'account_pending' : 'guest';
+      return state.accessOwner ? 'account_pending' : 'guest';
     }
 
     function getLocalDateKey() {
@@ -1727,107 +1716,24 @@
       return payload;
     }
 
-    function headers() {
-      return state.token ? { Authorization: `Bearer ${state.token}` } : {};
+    function requireAccountAccess() {
+      const token = window.AuthManager?.getTokenForSession(state.accessOwner);
+      if (!token) throw Object.assign(new Error('SESSION_CHANGED'), { status: 401 });
+      return token;
     }
 
-    function jsonHeaders() {
-      return state.token
-        ? { 'Content-Type': 'application/json', Authorization: `Bearer ${state.token}` }
-        : { 'Content-Type': 'application/json' };
-    }
-
-    async function getJson(path) {
-      const res = await fetch(`${API_BASE}${path}`, { headers: headers() });
+    async function requestPlan(path, { method = 'GET', body } = {}) {
+      const token = requireAccountAccess();
+      const headers = { Authorization: `Bearer ${token}` };
+      if (body !== undefined) headers['Content-Type'] = 'application/json';
+      const res = await fetch(`${API_BASE}${path}`, { method, headers, body: JSON.stringify(body) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const err = new Error(data.message || `HTTP ${res.status}`);
-        err.status = res.status;
-        throw err;
+        void window.AuthManager.discardRejectedAccess(token, res.status, data);
+        throw Object.assign(new Error(data?.message || `HTTP ${res.status}`), { status: res.status });
       }
+      requireAccountAccess();
       return data;
-    }
-
-    async function putJson(path, body) {
-      const res = await fetch(`${API_BASE}${path}`, {
-        method: 'PUT',
-        headers: jsonHeaders(),
-        body: JSON.stringify(body),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        const err = new Error(data.message || `HTTP ${res.status}`);
-        err.status = res.status;
-        throw err;
-      }
-      return data;
-    }
-
-    function extractVideoItems(payload) {
-      if (Array.isArray(payload)) return payload;
-      if (Array.isArray(payload?.items)) return payload.items;
-      if (Array.isArray(payload?.videos)) return payload.videos;
-      if (Array.isArray(payload?.data?.items)) return payload.data.items;
-      if (Array.isArray(payload?.data?.videos)) return payload.data.videos;
-      return [];
-    }
-
-    function pickFirstLessonVideo(videos) {
-      const items = extractVideoItems(videos).filter((video) => video && video.id);
-      return items.find((video) => video.has_subtitles || Number(video.total_segments || 0) > 0 || Number(video.word_count || 0) > 0)
-        || items.find((video) => String(video.status || '').toLowerCase() !== 'failed')
-        || items[0]
-        || null;
-    }
-
-    async function loadFirstLessonVideoForGuest() {
-      if (state.firstVideo?.id) return state.firstVideo;
-      const data = await getJson('/video-resources?lite=1');
-      const video = pickFirstLessonVideo(data);
-      if (video) state.firstVideo = video;
-      return video;
-    }
-
-    function setFirstLessonStartLoading(trigger, isLoading) {
-      if (!trigger) return;
-      if (isLoading) {
-        trigger.dataset.idleText = trigger.textContent || '';
-        trigger.textContent = '正在准备首课';
-        trigger.setAttribute('aria-disabled', 'true');
-        return;
-      }
-      trigger.removeAttribute('aria-disabled');
-      if (trigger.dataset.idleText) {
-        trigger.textContent = trigger.dataset.idleText;
-        delete trigger.dataset.idleText;
-      }
-    }
-
-    async function startGuestFirstLesson(event, trigger) {
-      if (event) event.preventDefault();
-      if (state.guestFirstLessonLoading) return;
-      state.guestFirstLessonLoading = true;
-      const source = trigger?.dataset?.track || 'first_lesson_start';
-      const isContinue = source === 'first_lesson_continue';
-      setFirstLessonStartLoading(trigger, true);
-      postEvent('today_guest_first_lesson_start', {
-        href: trigger?.getAttribute('href') || (isContinue ? practiceHref(state.firstVideo) : firstLessonHref()),
-        source,
-      });
-
-      try {
-        window.location.assign(buildAuthHref({ mode: 'register', source: 'account_required' }));
-      } catch (err) {
-        console.warn('[Today] Guest first lesson start failed:', err?.message || err);
-        postEvent('today_guest_first_lesson_error', {
-          status: err?.status || null,
-          message: compactText(err?.message || 'unknown_error', 120),
-        });
-        setFirstLessonStartLoading(trigger, false);
-        window.location.assign(buildAuthHref({ mode: 'register', source: 'first_lesson_guest_error' }));
-      } finally {
-        state.guestFirstLessonLoading = false;
-      }
     }
 
     function escapeHtml(value) {
@@ -1862,11 +1768,11 @@
     }
 
     async function syncPendingOnboardingProfile() {
-      if (!state.token) return false;
+      if (!state.accessOwner) return false;
       const payload = readPendingOnboardingProfile();
       if (!payload) return false;
       try {
-        await putJson('/auth/profile', payload);
+        await requestPlan('/auth/profile', { method: 'PUT', body: payload });
         try { localStorage.removeItem(PENDING_PROFILE_SYNC_KEY); } catch (_) {}
         postEvent('onboarding_profile_synced', {
           synced_level: payload.level || null,
@@ -1974,7 +1880,7 @@
 
     function postEvent(eventName, properties = {}) {
       try {
-        const token = getToken();
+        const token = window.AuthManager?.getTokenForSession(state.accessOwner);
         const endpoint = token ? `${API_BASE}/events` : `${API_BASE}/track/event`;
         const requestHeaders = { 'Content-Type': 'application/json' };
         if (token) requestHeaders.Authorization = `Bearer ${token}`;
@@ -2081,7 +1987,7 @@
 
     function updateStarterAccountLink(spoken) {
       const link = document.getElementById('starter-account');
-      const accountSession = state.token && !isTemporaryGuestUser();
+      const accountSession = state.accessOwner && !isTemporaryGuestUser();
       link.hidden = spoken < 3 || hasRegisteredAccount() || Boolean(accountSession);
       if (!link.hidden) link.href = buildAuthHref({ mode: 'register', source: 'starter_continue' });
     }
@@ -2442,7 +2348,7 @@
       const authAction = document.getElementById('auth-action');
       if (!authAction) return;
 
-      const hasAccountToken = Boolean(state.token && !isTemporaryGuestUser());
+      const hasAccountToken = Boolean(state.accessOwner && !isTemporaryGuestUser());
       if (hasRegisteredAccount() || hasAccountToken) {
         const level = state.user ? membershipLevelName(state.user) : '';
         authAction.hidden = false;
@@ -2456,7 +2362,7 @@
       }
       authAction.hidden = false;
 
-      if (state.token) {
+      if (state.accessOwner) {
         authAction.textContent = '注册保存';
         authAction.href = buildAuthHref({ mode: 'register', source: 'topbar_guest_save' });
         authAction.dataset.track = 'topbar_guest_save';
@@ -2946,7 +2852,7 @@
 
     function renderVideoFeedback(video) {
       // 反馈需要登录态(含游客 token);纯游客不展示
-      if (!state.token) return '';
+      if (!state.accessOwner) return '';
       return `
         <div class="video-feedback" data-video-id="${escapeHtml(video.id || '')}">
           <span>这个难度</span>
@@ -2996,12 +2902,7 @@
       box.querySelectorAll('button').forEach((btn) => { btn.disabled = true; });
       postEvent('reco_feedback', { ...recoEventProps(video, videos.indexOf(video)), action });
       try {
-        const res = await fetch(`${API_BASE}/api/learning/plan-feedback`, {
-          method: 'POST',
-          headers: jsonHeaders(),
-          body: JSON.stringify(payload),
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        await requestPlan('/api/learning/plan-feedback', { method: 'POST', body: payload });
         box.dataset.state = 'sent';
         box.textContent = '已记下，明天调整';
       } catch (err) {
@@ -3032,7 +2933,7 @@
     async function loadGuestRecommendations() {
       if (!window.VideoRecommendationClient) return;
       const videos = await window.VideoRecommendationClient.fetchRecommendedVideos({ apiBase: API_BASE, limit: 4 });
-      if (!videos.length || state.token) return;
+      if (!videos.length || state.accessOwner) return;
       state.plan = {
         ...state.plan,
         plan: { ...(state.plan?.plan || {}), videos: { count: videos.length, videos } },
@@ -3124,18 +3025,19 @@
 
     async function loadAuthenticatedPlan() {
       await syncPendingOnboardingProfile();
-      state.user = await getJson('/users/me');
+      state.user = await requestPlan('/users/me');
 
       const [planRes, progressRes, streakRes, weeklyRes] = await Promise.all([
-        getJson('/api/learning/daily-plan').catch((err) => {
+        requestPlan('/api/learning/daily-plan').catch((err) => {
           console.warn('[Today] Failed to load daily plan:', err?.message || err);
           trackPlanError(err);
           return null;
         }),
-        getJson('/api/learning/today-progress').catch(() => null),
-        getJson('/api/learning/today-streak').catch(() => null),
-        getJson('/api/learning/weekly-report').catch(() => null),
+        requestPlan('/api/learning/today-progress').catch(() => null),
+        requestPlan('/api/learning/today-streak').catch(() => null),
+        requestPlan('/api/learning/weekly-report').catch(() => null),
       ]);
+      requireAccountAccess();
       state.plan = planRes?.data || planRes || buildFallbackPlan();
       state.progress = progressRes?.data || progressRes || null;
       state.streak = streakRes?.data || streakRes || null;
@@ -3164,7 +3066,8 @@
 
     function renderFirstLessonResume() {
       const currentToken = getToken();
-      const currentUser = currentToken === state.token ? state.user : null;
+      const currentUser = currentToken && currentToken === window.AuthManager?.getTokenForSession(state.accessOwner)
+        ? state.user : null;
       window.LinglishFirstLessonGoal.renderResume(document.getElementById('first-lesson-resume'), {
         storage: localStorage,
         subject: window.LinglishFirstLessonProgress.resolveSubject({
@@ -3202,24 +3105,24 @@
       bindFirstLessonStart();
       bindStarterSentence();
       bindCommitmentControls();
-      state.token = getToken();
+      state.accessOwner = getToken();
       renderTopbarAuthAction();
       if (starterEntryRequested) openStarterSentence();
-      if (!state.token) {
+      if (!state.accessOwner) {
         showGuestMode();
         return;
       }
 
       try {
         await loadAuthenticatedPlan();
+        requireAccountAccess();
         const registered = hasRegisteredAccount();
         renderAll();
         resumeStarterIfNeeded();
         trackPlanLoaded(registered ? 'personalized' : 'guest_token');
       } catch (err) {
         if (err.status === 401 || err.status === 403) {
-          try { if (window.AuthManager) window.AuthManager.clearToken(); } catch (_) {}
-          state.token = null;
+          state.accessOwner = null;
           showGuestMode();
           return;
         }

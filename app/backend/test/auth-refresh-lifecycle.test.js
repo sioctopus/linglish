@@ -201,6 +201,53 @@ test('an uncredentialed 401 does not send the current credential or present expi
   assert.deepEqual(alerts, []);
 });
 
+test('clients can follow access renewal without adopting a replacement session', async () => {
+  const previous = jwt(1_800_003_600, { sid: 'previous-session' });
+  const updated = jwt(1_800_006_000, { sid: 'previous-session' });
+  const replacement = jwt(1_800_009_000, { sid: 'replacement-session' });
+  const h = harness({ initial: { authToken: previous } });
+  await h.manager.setToken(updated, true);
+  assert.equal(h.manager.getTokenForSession(previous), updated);
+  await h.manager.saveLogin({ access_token: replacement, refresh_token: 'replacement-refresh' }, false);
+  assert.equal(h.manager.getTokenForSession(previous), null);
+  await h.manager.discardRejectedAccess(updated, 401, {});
+  assert.equal(h.manager.getToken(), replacement);
+  assert.equal(h.session.getItem('linglish_refresh_token'), 'replacement-refresh');
+});
+
+test('a rejected access preserves renewable credentials except when the account is banned', async () => {
+  const access = jwt(1_800_003_600, { sid: 'fixture-session' });
+  const h = harness({ initial: { authToken: access, linglish_refresh_token: 'fixture-refresh' } });
+  await h.manager.discardRejectedAccess(access, 401, {});
+  await h.manager.discardRejectedAccess(access, 403, { message: 'FORBIDDEN' });
+  assert.equal(h.manager.getToken(), access);
+  assert.equal(h.requests.length, 0);
+  await h.manager.discardRejectedAccess(access, 403, { message: 'BANNED' });
+  assert.equal(h.manager.getToken(), null);
+  assert.deepEqual(h.requests.map(request => request.url), ['/auth/media-session']);
+});
+
+test('a ban received by a managed replay clears its renewed session even on a page without expiry UI', async () => {
+  const initial = jwt(1_800_003_600, { sid: 'fixture-session' });
+  const renewed = jwt(1_800_007_200, { sid: 'fixture-session' });
+  const h = harness({
+    initial: { authToken: initial, linglish_refresh_token: 'fixture-refresh' },
+    fetch: async (url, init) => {
+      if (url === '/auth/refresh') return new Response(JSON.stringify({ access_token: renewed, refresh_token: 'rotated-refresh' }));
+      if (url === '/auth/media-session') return new Response('{}');
+      return init.headers.get?.('Authorization') === 'Bearer ' + renewed
+        ? new Response('{"message":"BANNED"}', { status: 403 })
+        : new Response('{}', { status: 401 });
+    },
+  });
+  const response = await h.sandbox.fetch('/users/me', { headers: { Authorization: 'Bearer ' + initial } });
+  assert.equal(response.status, 403);
+  assert.equal(h.manager.getToken(), renewed);
+  await h.manager.discardRejectedAccess(initial, response.status, await response.json());
+  assert.equal(h.manager.getToken(), null);
+  assert.equal(h.local.getItem('linglish_refresh_token'), null);
+});
+
 test('guest and shell preview pages do not present expiry after a rejected request', async () => {
   for (const options of [{ guest: true }, { search: '?shell_preview=1' }]) {
     const h = harness({
