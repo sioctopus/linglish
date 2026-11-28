@@ -25,3 +25,9 @@ Moved caption grouping, sentence analysis and the guided progress model to `app/
 A real HTTP test verifies script bytes, cache headers, GET and HEAD, classic-script globals and Node exports. Browser tests assert that the compact reader loads segmentation and progress and that the desktop reader also loads analysis. The independent review confirmed the production route boundary and the key assessment behavior using local fixtures.
 
 The backend suite passed 1,507 tests with 36 skipped. All 45 browser checks passed. The separately maintained native baseline passed 221 tests, TypeScript checking and lint. The next web slice is auth and session ownership. Both login pages independently resolve the same `next` route and maintain the same submission guard. First inventory their credential, guest, storage and return-path contracts before moving shared behavior.
+
+## Batch 4. Web auth form ownership
+
+Both auth layouts now use the same active form and submit lock, restored history behavior, next-destination parser, profile reader and account payload builder. Both send the existing visitor ID through the canonical visitor context. Rejected next destinations no longer set auth event destination or source. Unavailable visitor storage uses the existing anonymous-event policy.
+
+Backend verification passed 1,512 tests with 36 environment-dependent skips. All 45 browser checks passed, including duplicate registration, existing-account recovery and return to the same starter lesson on both layouts. The session owner and credential read/write audit are the next auth slice.

@@ -31,3 +31,13 @@ Caption grouping, sentence analysis and first-lesson segment identity are used b
 All three modules moved byte-for-byte to `app/shared/learning`. Existing browser URL contracts still map to those files through the static route's exact allowlist. No generic URL exposes the shared filesystem directory. The existing globals, cache keys and API behavior are preserved. The integration test verifies GET/HEAD, cache headers, the served bytes and both runtime exports. The backend test suite disallows new direct imports from the reader directory.
 
 The progress model kept its public methods and storage format. Splitting segment identity into another browser script would introduce load-order and cache compatibility work without changing its existing single implementation. The storage adapter remains supplied by the web caller.
+
+## 004. Both login layouts use one form and return policy
+
+**Status:** Implemented.
+
+Mobile and desktop auth pages independently implemented the submit lock, active tab, restored history, account payload, registration profile and post-auth return policy. The layouts also have genuinely different OAuth entry and cached-session paths. Moving both pages to a single UI or credential coordinator would combine those differences with mechanical deduplication.
+
+The shared `js/auth-page.js` controller owns the selected form and pending state. Each page supplies its controls and renders its own form and labels. The module assembles the same email/phone and onboarding payload on both pages. Completion and tracking resolve the current `next` against one local destination policy. Auth page loops, external destinations and ambiguous paths are treated as missing. The configured fallback and source still apply. Both pages read the visitor identity through `js/visitor-context.js`. Existing valid visitor IDs remain in place. A browser that cannot persist a visitor ID emits an anonymous event with no visitor ID.
+
+Tests exercise history restoration, submission blocking, recovered account login, origin and path validation, payload compatibility and the established visitor link. Returning mobile and desktop users still get their existing navigation and session setup.

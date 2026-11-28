@@ -325,6 +325,8 @@
   <script src="./i18n.js?v=2026103001"></script>
   <script src="./js/auth-manager.js?v=2026103101"></script>
 <script src="./js/nav-back.js?v=1"></script>
+  <script src="./js/visitor-context.js?v=1"></script>
+  <script src="./js/auth-page.js?v=2026112701"></script>
   <script src="./js/oauth-bootstrap.js?v=2026103001"></script>
   <script src="./auth-helpers.js?v=2026103001"></script>
   <script src="./guest-check.js"></script>
@@ -1126,46 +1128,33 @@
     })();
 
     // Tab Switching
+    const { getSafeNext, getTrackingContext } = LinglishAuthPage.createNavigation(location);
     const loginTab = document.getElementById('login-tab');
     const registerTab = document.getElementById('register-tab');
     const loginForm = document.getElementById('login-form');
     const registerForm = document.getElementById('register-form');
-    const VISITOR_ID_KEY = 'linglish_visitor_id';
     const PENDING_PROFILE_SYNC_KEY = 'linglish_onboarding_pending_profile_sync';
+    const getStoredOnboardingProfile = () => LinglishAuthPage.readOnboardingProfile(key => safeStorage.get(localStorage, key));
 
-    let authPending = false;
-
-    function setAuthPending(pending) {
-      authPending = pending;
-      for (const control of [loginTab, registerTab, document.getElementById('login-submit'), document.getElementById('register-submit')]) {
-        control.disabled = pending;
-      }
-    }
-
-    window.addEventListener('pageshow', (event) => {
-      if (event.persisted) {
-        setAuthPending(false);
-        renderAuthContext(registerTab.classList.contains('active') ? 'register' : 'login');
-      }
-    });
-
-    function setAuthTab(tab, options = {}) {
-      if (authPending) return;
-      const isRegister = tab === 'register';
-      loginTab.classList.toggle('active', !isRegister);
-      registerTab.classList.toggle('active', isRegister);
-      loginForm.hidden = isRegister;
-      registerForm.hidden = !isRegister;
-      loginForm.classList.toggle('active', !isRegister);
-      registerForm.classList.toggle('active', isRegister);
-      renderAuthContext(isRegister ? 'register' : 'login');
-      if (options.track) {
-        postPublicAuthEvent('auth_tab_switch', { tab: isRegister ? 'register' : 'login' });
-      }
-    }
-
-    loginTab.addEventListener('click', () => setAuthTab('login', { track: true }));
-    registerTab.addEventListener('click', () => setAuthTab('register', { track: true }));
+    const { selectMode: setAuthTab, setPending: setAuthPending, getMode: getAuthMode, canSubmit } =
+      LinglishAuthPage.createFormController({
+        page: window,
+        loginTab,
+        registerTab,
+        submitButtons: [document.getElementById('login-submit'), document.getElementById('register-submit')],
+        onTabSelected(mode, track) {
+          const isRegister = mode === 'register';
+          loginForm.hidden = isRegister;
+          registerForm.hidden = !isRegister;
+          loginForm.classList.toggle('active', !isRegister);
+          registerForm.classList.toggle('active', isRegister);
+          renderAuthContext(mode);
+          if (track) postPublicAuthEvent('auth_tab_switch', { tab: mode });
+        },
+        onRestore(mode) {
+          renderAuthContext(mode);
+        },
+      });
 
     // Check URL parameter to determine default tab
     const urlParams = new URLSearchParams(window.location.search);
@@ -1193,18 +1182,6 @@
       }, 3000);
     }
 
-    function getSafeNext(fallback) {
-      try {
-        const raw = new URLSearchParams(location.search || '').get('next');
-        if (!raw) return fallback;
-        const target = new URL(raw, location.href);
-        if (target.origin !== location.origin) return fallback;
-        if (/\/(mobile-auth|desktop-auth)\.html$/i.test(target.pathname)) return fallback;
-        return target.pathname + target.search + target.hash;
-      } catch (_) {
-        return fallback;
-      }
-    }
 
     function hasCompletedOnboarding() {
       try {
@@ -1233,60 +1210,10 @@
       else location.href = target;
     }
 
-    function getVisitorId() {
-      try {
-        const existing = safeStorage.get(localStorage, VISITOR_ID_KEY);
-        if (/^llv_[a-zA-Z0-9_-]{12,64}$/.test(existing || '')) return existing;
-        const random = window.crypto?.getRandomValues
-          ? Array.from(window.crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
-          : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 14)}`;
-        const visitorId = `llv_${random}`.slice(0, 68);
-        safeStorage.set(localStorage, VISITOR_ID_KEY, visitorId);
-        return visitorId;
-      } catch (_) {
-        return null;
-      }
-    }
 
-    function getStoredOnboardingProfile() {
-      try {
-        const level = safeStorage.get(localStorage, 'linglish_active_level') || safeStorage.get(localStorage, 'vocab_difficulty_filter') || '';
-        const goal = safeStorage.get(localStorage, 'linglish_onboarding_goal') || '';
-        const minutes = Number(safeStorage.get(localStorage, 'linglish_onboarding_daily_minutes') || '');
-        const validLevel = ['beginner', 'intermediate', 'advanced'].includes(level) ? level : null;
-        return {
-          level: validLevel,
-          daily_goal: Number.isFinite(minutes) && minutes >= 5 && minutes <= 180 ? Math.round(minutes) : null,
-          interests: goal ? [goal].slice(0, 1) : null,
-          has_profile: Boolean(validLevel || goal || minutes)
-        };
-      } catch (_) {
-        return { level: null, daily_goal: null, interests: null, has_profile: false };
-      }
-    }
-
-    function getAuthTrackingContext() {
-      const params = new URLSearchParams(location.search || '');
-      const rawNext = params.get('next') || '';
-      const authMode = registerTab.classList.contains('active') ? 'register' : 'login';
-      let authNext = rawNext;
-      let authSource = params.get('from') || authMode || 'auth';
-      if (rawNext) {
-        try {
-          const target = new URL(rawNext, location.href);
-          authNext = target.pathname + target.search + target.hash;
-          authSource = target.searchParams.get('from') || authSource;
-        } catch (_) {}
-      }
-      return {
-        auth_source: authSource || 'auth',
-        auth_next: authNext || '',
-        auth_mode: authMode
-      };
-    }
 
     function getDestinationMeta() {
-      const authMode = registerTab.classList.contains('active') ? 'register' : 'login';
+      const authMode = getAuthMode();
       const target = getSafeNext(getDefaultAuthNext(authMode));
       const normalized = target.toLowerCase();
       if (new URL(target, location.href).pathname === '/today.html') {
@@ -1360,7 +1287,7 @@
 
     async function postPublicAuthEvent(eventName, extra = {}) {
       try {
-        const visitorId = getVisitorId();
+        const visitorId = window.LinglishVisitor.getId();
         const token = window.AuthManager?.getToken?.()
           || safeStorage.get(localStorage, 'authToken')
           || safeStorage.get(sessionStorage, 'authToken')
@@ -1379,7 +1306,7 @@
               page: 'mobile-auth',
               visitor_id: visitorId,
               destination: getDestinationMeta().label,
-              ...getAuthTrackingContext(),
+              ...getTrackingContext(getAuthMode()),
               ...extra
             }
           })
@@ -1395,7 +1322,7 @@
           || safeStorage.get(localStorage, 'linglish_token')
           || safeStorage.get(sessionStorage, 'linglish_token');
         if (!token) return;
-        const visitorId = getVisitorId();
+        const visitorId = window.LinglishVisitor.getId();
         await fetch('/events', {
           method: 'POST',
           keepalive: true,
@@ -1409,7 +1336,7 @@
             properties: {
               page: 'mobile-auth',
               visitor_id: visitorId,
-              ...getAuthTrackingContext(),
+              ...getTrackingContext(getAuthMode()),
               ...extra
             },
             source: 'web'
@@ -1419,7 +1346,7 @@
     }
 
     postPublicAuthEvent('auth_page_view', {
-      tab: registerForm.classList.contains('active') ? 'register' : 'login',
+      tab: getAuthMode(),
       has_onboarding_profile: getStoredOnboardingProfile().has_profile
     });
 
@@ -1447,19 +1374,13 @@
     // Login Form Submit
     loginForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (authPending || !loginTab.classList.contains('active')) return;
+      if (!canSubmit('login')) return;
 
       const account = document.getElementById('login-account').value.trim();
       const password = document.getElementById('login-password').value;
       const rememberMe = document.getElementById('remember-me').checked;
 
-      // Auto-detect if input is email or phone
-      const loginData = { password };
-      if (account.includes('@')) {
-        loginData.email = account;
-      } else {
-        loginData.phone = account;
-      }
+      const loginData = LinglishAuthPage.loginPayload(account, password);
       setAuthPending(true);
       postPublicAuthEvent('auth_submit_attempt', { method: 'login', remember: rememberMe });
 
@@ -1579,7 +1500,7 @@
     // Register Form Submit
     registerForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (authPending || !registerTab.classList.contains('active')) return;
+      if (!canSubmit('register')) return;
 
       const account = document.getElementById('register-account').value.trim();
       const username = document.getElementById('register-username').value;
@@ -1602,17 +1523,7 @@
       const level = document.getElementById('register-level').value || 'beginner';
       const onboardingProfile = getStoredOnboardingProfile();
 
-      // Build register payload - auto-detect email or phone
-      const registerData = { username, password, level };
-      if (onboardingProfile.daily_goal != null) registerData.daily_goal = onboardingProfile.daily_goal;
-      if (onboardingProfile.interests) registerData.interests = onboardingProfile.interests;
-      if (account.includes('@')) {
-        registerData.email = account;
-      } else {
-        registerData.phone = account;
-        // For phone registration, generate a temporary email
-        registerData.email = `phone_${account}@linglish.local`;
-      }
+      const registerData = LinglishAuthPage.registerPayload(account, { username, password, level, profile: onboardingProfile });
       setAuthPending(true);
       const submit = document.getElementById('register-submit');
       const idleLabel = submit.textContent;

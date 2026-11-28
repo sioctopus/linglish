@@ -68,8 +68,9 @@ function loadPage(search = '', options = {}) {
   const context = vm.createContext(sandbox);
   for (const script of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)) {
     const source = script[1].match(/src="([^"?]+)(?:\?[^" ]*)?"/)?.[1];
-    if (source?.endsWith('/first-lesson-entry.js') && !options.missingEntry) {
-      vm.runInContext(fs.readFileSync(path.join(frontend, source), 'utf8'), context);
+    if (['./js/auth-page.js', './js/visitor-context.js'].includes(source)
+        || (source === './js/first-lesson-entry.js' && !options.missingEntry)) {
+      vm.runInContext(fs.readFileSync(path.join(frontend, source), 'utf8'), context, { filename: source });
     } else if (!source && script[2].includes('const safeStorage =')) {
       vm.runInContext(script[2], context, { filename: 'mobile-auth.inline.js' });
     }

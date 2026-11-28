@@ -5,6 +5,8 @@
   <script src="/env.js"></script>
   <script src="./js/auth-manager.js?v=2026103101"></script>
 <script src="./js/nav-back.js?v=1"></script>
+  <script src="./js/visitor-context.js?v=1"></script>
+  <script src="./js/auth-page.js?v=2026112701"></script>
   <script src="./js/oauth-bootstrap.js?v=2026103001"></script>
   <script src="./js/storage-helper.js"></script>
   <script>
@@ -890,8 +892,8 @@
 
   <script>
     const toastEl = document.getElementById('toast');
-    const VISITOR_ID_KEY = 'linglish_visitor_id';
     const PENDING_PROFILE_SYNC_KEY = 'linglish_onboarding_pending_profile_sync';
+    const getStoredOnboardingProfile = () => LinglishAuthPage.readOnboardingProfile(key => localStorage.getItem(key));
     function toast(msg, type = 'info') { toastEl.textContent = msg; toastEl.style.display = 'block'; toastEl.style.background = type === 'error' ? '#b91c1c' : (type === 'success' ? '#065f46' : '#111827'); setTimeout(() => toastEl.style.display = 'none', 2200); }
     function authErrorText(message, fallback) {
       const code = String(message || '').trim();
@@ -910,18 +912,7 @@
       error.hidden = !message;
       error.textContent = message || '';
     }
-    function getSafeNext(fallback) {
-      try {
-        const raw = new URLSearchParams(location.search || '').get('next');
-        if (!raw) return fallback;
-        const target = new URL(raw, location.href);
-        if (target.origin !== location.origin) return fallback;
-        if (/\/(desktop-auth|mobile-auth)\.html$/i.test(target.pathname)) return fallback;
-        return target.pathname + target.search + target.hash;
-      } catch (_) {
-        return fallback;
-      }
-    }
+    const { getSafeNext, getTrackingContext } = LinglishAuthPage.createNavigation(location);
     const googleLoginBtn = document.getElementById('google-login-btn');
     googleLoginBtn.hidden = window.__LINGLISH_ENV__?.enableGoogleOAuth === false;
     if (googleLoginBtn.hidden) googleLoginBtn.style.display = 'none';
@@ -998,59 +989,6 @@
         ? `./index-desktop.html?from=${encodeURIComponent(source)}&first=1`
         : `./welcome.html?from=${encodeURIComponent(source)}`;
     }
-    function getAuthTrackingContext() {
-      const params = new URLSearchParams(location.search || '');
-      const rawNext = params.get('next') || '';
-      const mode = tabRegister.classList.contains('active') ? 'register' : 'login';
-      let authNext = rawNext;
-      let authSource = params.get('from') || mode || 'auth';
-
-      if (rawNext) {
-        try {
-          const target = new URL(rawNext, location.href);
-          authNext = target.pathname + target.search + target.hash;
-          authSource = target.searchParams.get('from') || authSource;
-        } catch (_) {
-          authSource = authSource || 'auth';
-        }
-      }
-
-      return {
-        auth_source: authSource || 'auth',
-        auth_next: authNext || '',
-        auth_mode: mode
-      };
-    }
-    function getVisitorId() {
-      try {
-        const existing = localStorage.getItem(VISITOR_ID_KEY);
-        if (/^llv_[a-zA-Z0-9_-]{12,64}$/.test(existing || '')) return existing;
-        const random = window.crypto?.getRandomValues
-          ? Array.from(window.crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
-          : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 14)}`;
-        const visitorId = `llv_${random}`.slice(0, 68);
-        localStorage.setItem(VISITOR_ID_KEY, visitorId);
-        return visitorId;
-      } catch (_) {
-        return null;
-      }
-    }
-    function getStoredOnboardingProfile() {
-      try {
-        const level = localStorage.getItem('linglish_active_level') || localStorage.getItem('vocab_difficulty_filter') || '';
-        const goal = localStorage.getItem('linglish_onboarding_goal') || '';
-        const minutes = Number(localStorage.getItem('linglish_onboarding_daily_minutes') || '');
-        const validLevel = ['beginner', 'intermediate', 'advanced'].includes(level) ? level : null;
-        return {
-          level: validLevel,
-          daily_goal: Number.isFinite(minutes) && minutes >= 5 && minutes <= 180 ? Math.round(minutes) : null,
-          interests: goal ? [goal].slice(0, 1) : null,
-          has_profile: Boolean(validLevel || goal || minutes)
-        };
-      } catch (_) {
-        return { level: null, daily_goal: null, interests: null, has_profile: false };
-      }
-    }
     function isGuestCachedSession() {
       try {
         return localStorage.getItem('is_guest') === 'true' || sessionStorage.getItem('is_guest') === 'true';
@@ -1059,7 +997,7 @@
       }
     }
     function getDestinationMeta() {
-      const mode = tabRegister.classList.contains('active') ? 'register' : 'login';
+      const mode = getAuthMode();
       const fallback = getDefaultAuthNext(mode);
       const target = getSafeNext(fallback);
       const normalized = target.toLowerCase();
@@ -1157,8 +1095,8 @@
     }
     async function postPublicAuthEvent(eventName, extra = {}) {
       try {
-        const context = getAuthTrackingContext();
-        const visitorId = getVisitorId();
+        const context = getTrackingContext(getAuthMode());
+        const visitorId = window.LinglishVisitor.getId();
         const token = (window.AuthManager && AuthManager.getToken && AuthManager.getToken())
           || localStorage.getItem('authToken')
           || sessionStorage.getItem('authToken')
@@ -1193,8 +1131,8 @@
           || sessionStorage.getItem('linglish_token');
         if (!token) return;
 
-        const context = getAuthTrackingContext();
-        const visitorId = getVisitorId();
+        const context = getTrackingContext(getAuthMode());
+        const visitorId = window.LinglishVisitor.getId();
         const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
         const timer = controller ? setTimeout(() => controller.abort(), 900) : null;
         try {
@@ -1230,35 +1168,24 @@
     const tabRegister = document.getElementById('tab-register');
     const formLogin = document.getElementById('form-login');
     const formRegister = document.getElementById('form-register');
-    let authPending = false;
-
-    function setAuthPending(pending) {
-      authPending = pending;
-      for (const control of [tabLogin, tabRegister, document.getElementById('login-submit'), document.getElementById('register-submit')]) {
-        control.disabled = pending;
-      }
-    }
-
-    window.addEventListener('pageshow', (event) => {
-      if (event.persisted) {
-        setAuthPending(false);
-        document.getElementById('login-submit').textContent = '立即登录';
-        renderAuthContext(tabRegister.classList.contains('active') ? 'register' : 'login');
-      }
-    });
-
-    function setAuthTab(mode, { track = false } = {}) {
-      if (authPending) return;
-      const isRegister = mode === 'register';
-      tabLogin.classList.toggle('active', !isRegister);
-      tabRegister.classList.toggle('active', isRegister);
-      formLogin.style.display = isRegister ? 'none' : 'block';
-      formRegister.style.display = isRegister ? 'block' : 'none';
-      renderAuthContext(isRegister ? 'register' : 'login');
-      if (track) postPublicAuthEvent('auth_tab_switch', { tab: isRegister ? 'register' : 'login' });
-    }
-    tabLogin.addEventListener('click', () => setAuthTab('login', { track: true }));
-    tabRegister.addEventListener('click', () => setAuthTab('register', { track: true }));
+    const { selectMode: setAuthTab, setPending: setAuthPending, getMode: getAuthMode, canSubmit } =
+      LinglishAuthPage.createFormController({
+        page: window,
+        loginTab: tabLogin,
+        registerTab: tabRegister,
+        submitButtons: [document.getElementById('login-submit'), document.getElementById('register-submit')],
+        onTabSelected(mode, track) {
+          const isRegister = mode === 'register';
+          formLogin.style.display = isRegister ? 'none' : 'block';
+          formRegister.style.display = isRegister ? 'block' : 'none';
+          renderAuthContext(mode);
+          if (track) postPublicAuthEvent('auth_tab_switch', { tab: mode });
+        },
+        onRestore(mode) {
+          document.getElementById('login-submit').textContent = '立即登录';
+          renderAuthContext(mode);
+        },
+      });
 
     // Default tab from URL
     (function () {
@@ -1278,16 +1205,14 @@
     // Login submit
     formLogin.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (authPending || !tabLogin.classList.contains('active')) return;
+      if (!canSubmit('login')) return;
       const account = document.getElementById('login-account').value.trim();
       const password = document.getElementById('login-password').value;
       const remember = document.getElementById('remember-me').checked;
       const submitBtn = document.getElementById('login-submit');
-      const payload = { password };
-      if (account.includes('@')) payload.email = account; else payload.phone = account;
+      const payload = LinglishAuthPage.loginPayload(account, password);
       showLoginError('');
       if (submitBtn) {
-        submitBtn.disabled = true;
         submitBtn.textContent = '正在登录…';
       }
       setAuthPending(true);
@@ -1349,7 +1274,6 @@
       } finally {
         if (!signedIn) setAuthPending(false);
         if (!signedIn && submitBtn) {
-          submitBtn.disabled = false;
           submitBtn.textContent = '立即登录';
         }
       }
@@ -1379,7 +1303,7 @@
     // Register submit
     formRegister.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (authPending || !tabRegister.classList.contains('active')) return;
+      if (!canSubmit('register')) return;
       const account = document.getElementById('register-account').value.trim();
       const username = document.getElementById('register-username').value.trim();
       const password = document.getElementById('register-password').value;
@@ -1389,10 +1313,7 @@
       if (password !== confirm) { toast('两次输入的密码不一致', 'error'); return; }
       if (!agree) { toast('请先勾选同意协议', 'error'); return; }
       const onboardingProfile = getStoredOnboardingProfile();
-      const payload = { username, password, level };
-      if (onboardingProfile.daily_goal != null) payload.daily_goal = onboardingProfile.daily_goal;
-      if (onboardingProfile.interests) payload.interests = onboardingProfile.interests;
-      if (account.includes('@')) payload.email = account; else { payload.phone = account; payload.email = `phone_${account}@linglish.local`; }
+      const payload = LinglishAuthPage.registerPayload(account, { username, password, level, profile: onboardingProfile });
       setAuthPending(true);
       const submit = document.getElementById('register-submit');
       const idleLabel = submit.textContent;
