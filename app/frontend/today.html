@@ -24,7 +24,7 @@
   <script src="./js/visitor-context.js?v=1"></script>
   <script src="./js/first-lesson-entry.js?v=2026103001"></script>
   <script src="./js/video-reader/missed-words.js?v=20261015"></script>
-  <script src="./js/starter-sentence.js?v=2026112701"></script>
+  <script src="./js/starter-sentence.js?v=2026112702"></script>
   <script src="./js/video-reader/first-lesson-progress.js?v=20260822"></script>
   <script src="./js/video-reader/first-lesson-goal.js?v=2026110102"></script>
   <link rel="stylesheet" href="./styles/first-lesson-goal.css?v=2026110102">
@@ -1639,6 +1639,8 @@
     const FIRST_LESSON_COMPLETION_KEY = 'linglish_first_lesson_completion';
     const starterEntryRequested = new URLSearchParams(location.search).get('starter') === '1';
     let cancelStarterRecognition = null;
+    let cancelStarterAudio = null;
+    let starterAudioVoice = 'ava';
     const PENDING_PROFILE_SYNC_KEY = 'linglish_onboarding_pending_profile_sync';
     const ONBOARDING_LEVEL_KEY = 'linglish_active_level';
     const ONBOARDING_GOAL_KEY = 'linglish_onboarding_goal';
@@ -2081,7 +2083,11 @@
       const again = document.getElementById('starter-again');
       const stop = document.getElementById('starter-stop');
       const finished = item.finished;
-      if (listen) listen.hidden = finished;
+      starterAudioVoice = 'ava';
+      if (listen) {
+        listen.textContent = '试听这句';
+        listen.hidden = finished;
+      }
       if (record) {
         record.hidden = finished || !(window.SpeechRecognition || window.webkitSpeechRecognition);
         record.textContent = '用麦克风跟读';
@@ -2112,7 +2118,81 @@
     }
 
     function stopStarterAudio() {
-      try { window.speechSynthesis?.cancel(); } catch (_) {}
+      cancelStarterAudio?.();
+    }
+
+    function playStarterAudio(item) {
+      const listen = document.getElementById('starter-listen');
+      const sentenceNumber = item.index + 1;
+      const voiceSource = starterAudioVoice;
+      let audio;
+      let timer;
+      let startedPlaying = false;
+
+      function stop() {
+        if (cancelStarterAudio !== stop) return;
+        cancelStarterAudio = null;
+        clearTimeout(timer);
+        if (audio) {
+          audio.onended = null;
+          audio.onerror = null;
+          audio.pause();
+          audio.removeAttribute('src');
+          audio.load();
+        } else if (voiceSource === 'system') {
+          try { window.speechSynthesis?.cancel(); } catch (_) {}
+        }
+        listen.textContent = starterAudioVoice === 'system' ? '用系统朗读' : '试听这句';
+      }
+
+      function report(outcome) {
+        postEvent('starter_audio_result', { sentence_number: sentenceNumber, outcome, voice_source: voiceSource });
+      }
+
+      function started() {
+        if (cancelStarterAudio !== stop || startedPlaying) return;
+        startedPlaying = true;
+        clearTimeout(timer);
+        listen.textContent = '停止试听';
+        report('started');
+      }
+
+      function unavailable() {
+        if (cancelStarterAudio !== stop) return;
+        if (!startedPlaying) report('unavailable');
+        const canUseSystemVoice = voiceSource === 'ava' && typeof window.speechSynthesis?.speak === 'function'
+          && typeof window.SpeechSynthesisUtterance === 'function';
+        starterAudioVoice = canUseSystemVoice ? 'system' : 'ava';
+        stop();
+        setText('starter-note', canUseSystemVoice
+          ? '美式示范暂时播不了，可以用系统朗读，也可以自行跟读。'
+          : '暂时播不了示范，可以重试，也可以看着原句自行跟读。');
+      }
+
+      cancelStarterAudio = stop;
+      listen.textContent = '加载中 · 点此取消';
+      setText('starter-note', '');
+      postEvent('starter_audio_request', { sentence_number: sentenceNumber, outcome: 'requested', voice_source: voiceSource });
+      timer = setTimeout(unavailable, 4000);
+      try {
+        if (voiceSource === 'system') {
+          const requested = window.LinglishStarterSentence.speak(item.sentence, window.speechSynthesis, window.SpeechSynthesisUtterance, {
+            onstart: started,
+            onend: () => startedPlaying ? stop() : unavailable(),
+            onerror: unavailable,
+          });
+          if (!requested) unavailable();
+          return;
+        }
+        const params = new URLSearchParams({ text: item.sentence });
+        audio = new Audio('/tts/word?' + params);
+        audio.onended = stop;
+        audio.onerror = unavailable;
+        // Play inside the tap so mobile browsers can authorize media playback.
+        audio.play().then(started, unavailable);
+      } catch (_) {
+        unavailable();
+      }
     }
 
     function settleStarterSentence(recognized) {
@@ -2229,17 +2309,14 @@
       const again = document.getElementById('starter-again');
       const stop = document.getElementById('starter-stop');
       if (listen) listen.addEventListener('click', () => {
-        const item = starterState();
-        if (!item || item.finished) return;
-        let requested = false;
-        try {
-          requested = window.LinglishStarterSentence.speak(item.sentence, window.speechSynthesis, window.SpeechSynthesisUtterance);
-        } catch (_) {}
-        postEvent('starter_audio_request', { sentence_number: item.index + 1, outcome: requested ? 'requested' : 'unavailable' });
-        if (!requested) {
-          setText('starter-note', '当前浏览器无法朗读，可以看着原句开口练习。');
+        if (cancelStarterAudio) {
+          stopStarterAudio();
+          return;
         }
+        const item = starterState();
+        if (item && !item.finished) playStarterAudio(item);
       });
+      window.addEventListener('pagehide', stopStarterAudio);
       document.getElementById('starter-self').addEventListener('click', () => {
         cancelStarterRecognition?.();
         settleStarterSentence(null);

@@ -218,6 +218,76 @@ test('first-run phone setup fits in a dismissible bottom sheet', { timeout: 1500
   assert.equal(await page.locator('#onboardingModal').isVisible(), false);
 });
 
+test('the first speaking lesson plays its own audio without a browser voice', { timeout: 15000 }, async (t) => {
+  const context = await browser.newContext({ viewport: { width: 360, height: 640 }, serviceWorkers: 'block' });
+  t.after(() => context.close());
+  await context.addInitScript(() => {
+    window.API_BASE = location.origin;
+    window.SpeechSynthesisUtterance = undefined;
+  });
+  // A valid PCM clip exercises the browser's real media start and stop behavior.
+  const clip = Buffer.alloc(44 + 16000 * 4);
+  clip.write('RIFF');
+  clip.writeUInt32LE(clip.length - 8, 4);
+  clip.write('WAVEfmt ', 8);
+  clip.writeUInt32LE(16, 16);
+  clip.writeUInt16LE(1, 20);
+  clip.writeUInt16LE(1, 22);
+  clip.writeUInt32LE(8000, 24);
+  clip.writeUInt32LE(16000, 28);
+  clip.writeUInt16LE(2, 32);
+  clip.writeUInt16LE(16, 34);
+  clip.write('data', 36);
+  clip.writeUInt32LE(clip.length - 44, 40);
+  await context.route('**/*', route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === '/tts/word') {
+      if (url.searchParams.get('text') === 'I was responsible for the meeting.') {
+        return route.fulfill({ contentType: 'audio/wav', body: clip });
+      }
+      return route.fulfill({ status: 503 });
+    }
+    if (['fetch', 'xhr'].includes(request.resourceType()) && !/\.(js|json|html)$/.test(url.pathname)) {
+      return route.fulfill({ json: { items: [] } });
+    }
+    return route.continue();
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(3500);
+  await page.goto(origin + '/today.html?starter=1');
+  const listen = page.locator('#starter-listen');
+  const sentence = await page.locator('#starter-line').innerText();
+  const playback = Promise.all([
+    page.waitForRequest(request => new URL(request.url()).pathname === '/tts/word'),
+    page.waitForRequest(request => request.method() === 'POST' &&
+      request.postDataJSON()?.event_name === 'starter_audio_result'),
+  ]);
+  playback.catch(() => {});
+  await listen.click();
+  const [stream, result] = await playback;
+  assert.equal(new URL(stream.url()).searchParams.get('text'), sentence);
+  assert.equal(result.postDataJSON().properties.outcome, 'started');
+  assert.equal(result.postDataJSON().properties.voice_source, 'ava');
+  assert.equal(result.postDataJSON().properties.sentence_number, 1);
+  assert.equal(await listen.innerText(), '停止试听');
+  await page.locator('#starter-self').click();
+  await page.locator('#starter-again').click();
+  assert.match(await page.locator('#starter-count').innerText(), /2 \/ 3/);
+  assert.equal(await listen.innerText(), '试听这句');
+
+  const failure = page.waitForRequest(request => request.method() === 'POST' &&
+    request.postDataJSON()?.event_name === 'starter_audio_result');
+  await listen.click();
+  assert.equal((await failure).postDataJSON().properties.outcome, 'unavailable');
+  assert.match(await page.locator('#starter-note').innerText(), /可以重试/);
+  assert.equal(await listen.innerText(), '试听这句');
+  await page.locator('#starter-self').click();
+  await page.locator('#starter-again').click();
+  assert.match(await page.locator('#starter-count').innerText(), /3 \/ 3/);
+});
+
 for (const [width, height] of [[360, 640], [1280, 800]]) {
   test(`anonymous starter through existing-account recovery at ${width}px`, { timeout: 30000 }, async (t) => {
     const mobile = width < 768;
@@ -229,6 +299,7 @@ for (const [width, height] of [[360, 640], [1280, 800]]) {
       window.speechSynthesis.speak = utterance => {
         window.fixtureSpoken = utterance.text;
         window.fixtureSpeechActive = true;
+        utterance.onstart?.();
       };
       window.speechSynthesis.cancel = () => { window.fixtureSpeechActive = false; };
       window.SpeechRecognition = undefined;
@@ -256,6 +327,7 @@ for (const [width, height] of [[360, 640], [1280, 800]]) {
       const request = route.request();
       const url = new URL(request.url());
       if (url.origin !== origin) return route.abort();
+      if (url.pathname === '/tts/word') return route.fulfill({ status: 503 });
       if (url.pathname === '/auth/login') {
         const payload = Buffer.from(JSON.stringify({ userId: 7, exp: 4102444800 })).toString('base64url');
         return route.fulfill({ json: { access_token: 'eyJhbGciOiJIUzI1NiJ9.' + payload + '.fixture', user: { id: 7 } } });
@@ -296,6 +368,11 @@ for (const [width, height] of [[360, 640], [1280, 800]]) {
     assert.ok(listenBox && listenBox.y >= 0 && listenBox.y + listenBox.height <= height);
     await page.screenshot({ path: path.join(output, `starter-lesson-${width}.png`) });
     await listen.click();
+    const systemVoice = page.getByRole('button', { name: '用系统朗读' });
+    await systemVoice.waitFor();
+    assert.equal(await page.evaluate(() => window.fixtureSpeechActive), undefined);
+    await systemVoice.click();
+    await page.waitForFunction(() => window.fixtureSpeechActive === true);
     assert.equal(await page.evaluate(() => window.fixtureSpoken), preview);
     const self = page.locator('#starter-self');
     assert.equal(await self.isVisible(), true);
@@ -347,7 +424,16 @@ for (const [width, height] of [[360, 640], [1280, 800]]) {
     assert.deepEqual(events.filter(e => e.event_name === 'starter_sentence_practised').map(e => e.properties.sentence_number), [1, 2, 3]);
     assert.ok(events.some(e => e.event_name === 'auth_submit_error' && e.properties.auth_mode === 'register'));
     assert.equal(events.filter(e => e.event_name === 'starter_practice_view').length, 1);
-    assert.equal(events.find(e => e.event_name === 'starter_audio_request')?.properties.outcome, 'requested');
+    const audioRequests = events.filter(e => e.event_name === 'starter_audio_request');
+    assert.deepEqual(audioRequests.map(({ properties }) => [properties.outcome, properties.voice_source]), [
+      ['requested', 'ava'],
+      ['requested', 'system'],
+    ]);
+    const audioResults = events.filter(e => e.event_name === 'starter_audio_result');
+    assert.deepEqual(audioResults.map(({ properties }) => [properties.outcome, properties.voice_source]), [
+      ['unavailable', 'ava'],
+      ['started', 'system'],
+    ]);
     assert.equal(events.filter(e => e.event_name === 'starter_speech_attempt').length, mobile ? 0 : 2);
     assert.equal(events.filter(e => e.event_name === 'starter_speech_error').length, mobile ? 0 : 1);
     assert.equal(events.find(e => e.event_name === 'starter_speech_error')?.properties.reason, mobile ? undefined : 'permission');

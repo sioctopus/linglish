@@ -77,12 +77,15 @@
     });
   }
 
-  function speak(sentence, synth, Utterance) {
+  function speak(sentence, synth, Utterance, { onstart, onend, onerror } = {}) {
     if (!synth || typeof synth.speak !== 'function' || typeof Utterance !== 'function') return false;
     try { if (typeof synth.cancel === 'function') synth.cancel(); } catch (_) { }
     const utter = new Utterance(String(sentence || ''));
     utter.lang = 'en-US';
     utter.rate = 0.9;
+    if (onstart) utter.onstart = onstart;
+    if (onend) utter.onend = onend;
+    if (onerror) utter.onerror = onerror;
     synth.speak(utter);
     return true;
   }
