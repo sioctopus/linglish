@@ -163,3 +163,13 @@ The old installer wrote refresh and device data before waiting for media teardow
 `saveLogin` checks the access value before changing state and removes superseded credentials. When media cleanup is needed it waits within the same revision, then commits the access, refresh and device data in one synchronous section. An observed replacement from another tab also stops a waiting install. This check is limited to credential changes visible before that commit. The mobile forms preserve their explicit local reset and media cleanup through this operation.
 
 Both standalone forms use the shared submission state before applying cached navigation. Desktop's support reset delegates local credential cleanup and keeps revocation disabled. OAuth and the desktop modal and legacy app check the install result before reporting success. A failed OAuth exchange stays on its retry screen, including when onboarding was previously completed. Existing browser renewal modes and older protected-page readers are tracked separately.
+
+## 017. Startup and background renewal share one credential policy
+
+**Status:** Implemented for both web renewal transports.
+
+Startup needs to expose fresh access synchronously to scripts on older pages. Background renewal must remain asynchronous and single-flight. The two transports now use the same device header, request body, captured credential ownership and response policy. Renewal refuses known subject or session mismatches while accepting legacy values that do not carry these claims. Terminal expiry and bans clear only the session that initiated the request.
+
+All successful installs use one credential writer. It replaces access copies that shadow the selected tier and leaves lower-priority copies available. It writes refresh and device metadata once per response. Background renewal that must await existing media cleanup checks its ownership before waiting and again before committing. This guards storage observed during the wait. Browser-wide synchronization of media requests remains a separate concern.
+
+The behavioral tests cover both transports, reused session scope, stale aliases, invalid response identity and competing writes. The script revision gate protects cached browsers from mixing credential policy revisions.

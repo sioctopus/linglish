@@ -119,3 +119,9 @@ The manager validates each issued access value, clears the previous credentials 
 Mobile and desktop share submission precedence over cached navigation. The desktop login, desktop modal and compatibility app only continue after a confirmed install. OAuth exchange no longer writes its own fallback access aliases. Independent review identified that returning through the welcome page with previous onboarding state could bypass the OAuth retry screen. A loopback browser test reproduced that redirect and verifies the retry screen now remains visible.
 
 The backend suite passed 1,549 tests with 36 skips, and all 54 browser checks passed. The asset gate verifies 89 manager references and checks the order and versions of the two form-controller and four OAuth loads. Startup and asynchronous renewal, cross-tab media coordination and remaining protected-page credential reads are recorded in the task pool.
+
+## Batch 17. Unified browser renewal policy
+
+Startup XHR and background fetch now share one request and response policy, one ownership check and one credential writer. Both previously wrote refresh storage twice. A startup renewal into session storage could leave an older local access value shadowing its result. Background renewal could overwrite new credentials from another tab after waiting for media cleanup. New tests reproduced each issue.
+
+Independent review checked the backend session ID contract and the preserved blocking startup. It also identified lower-priority access copies and stale responses waiting on a newer media clear. The final tests verify that valid fallback copies are preserved and that superseded requests settle without waiting. The backend suite passed 1,555 tests with 36 skips. All 54 browser checks passed. All 89 manager loads use the updated asset revision.

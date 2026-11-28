@@ -73,6 +73,8 @@
     const REFRESH_KEY = 'linglish_refresh_token';
     const DEVICE_KEY = 'linglish_device_id';
     const SESSION_MAX_AGE = 60 * 60 * 24 * 90;
+    const RENEWAL_MARGIN = 300;
+    const REFRESH_URL = '/auth/refresh';
 
     function clearMediaSession() {
         if (mediaClearPromise) return mediaClearPromise;
@@ -187,17 +189,25 @@
     }
 
     function persistAccess(token, remember) {
-        const refresh = readRefresh();
-        if (refresh) writeRefresh(refresh, Boolean(remember));
-        for (const store of accessStores) {
+        for (const [index, store] of accessStores.entries()) {
             if (store.remember !== undefined && store.remember !== Boolean(remember)) continue;
             try {
-                if (ACCESS_KEYS.every(key => store.write(key, token, remember))) return true;
+                if (ACCESS_KEYS.every(key => store.write(key, token, remember))) {
+                    for (const shadowing of accessStores.slice(0, index)) clearAccessStore(shadowing);
+                    return true;
+                }
             } catch (error) {
                 console.warn('[AuthManager] Access storage failed in ' + store.name, error.message);
             }
         }
         return false;
+    }
+
+    function persistSession(token, remember, refresh, deviceId) {
+        if (!persistAccess(token, remember)) return false;
+        if (refresh) writeRefresh(refresh, Boolean(remember));
+        if (deviceId) writeDeviceId(deviceId);
+        return true;
     }
 
     function writeRefresh(token, remember) {
@@ -284,6 +294,13 @@
             && String(before.sub) === String(after.sub) && before.sid === after.sid;
     }
 
+    function conflictsWithSession(firstToken, secondToken) {
+        const first = decodeJwtPayload(firstToken);
+        const second = decodeJwtPayload(secondToken);
+        return (first?.sub != null && second?.sub != null && String(first.sub) !== String(second.sub))
+            || (first?.sid != null && second?.sid != null && first.sid !== second.sid);
+    }
+
     function startCredentialChange() {
         refreshInFlight = null;
         terminalFailure = null;
@@ -319,10 +336,8 @@
         // Explicit login cleared the previous stores. A later tab may have
         // installed its own session while this page was waiting on media.
         if (revision !== credentialRevision || (issued && (readRawAccess() || readRefresh()))) return false;
-        if (!persistAccess(token, remember)) return false;
-        if (issued?.device_id) writeDeviceId(issued.device_id);
-        if (issued?.refresh_token) writeRefresh(issued.refresh_token, remember);
-        return true;
+        const refresh = issued ? issued.refresh_token : readRefresh();
+        return persistSession(token, remember, refresh, issued?.device_id);
     }
 
     const AuthManager = {
@@ -414,8 +429,8 @@
             const force = Boolean(options && options.force);
             if (refreshInFlight) return refreshInFlight;
             const current = readRawAccess();
-            if (!force && current && accessSecondsLeft(current) > 300) return Promise.resolve(current);
-            const run = refreshAccess({ force: force });
+            if (!force && current && accessSecondsLeft(current) > RENEWAL_MARGIN) return Promise.resolve(current);
+            const run = refreshAccess();
             const tracked = run.finally(function () {
                 if (refreshInFlight === tracked) refreshInFlight = null;
             });
@@ -462,45 +477,61 @@
         }
     };
 
-    async function refreshAccess(options) {
+    function readRenewalAttempt() {
         const refresh = readRefresh();
-        const current = readRawAccess();
-        const remember = refreshPersistent;
-        const revision = credentialRevision;
-        const ownsResult = () => revision === credentialRevision && readRefresh() === refresh && readRawAccess() === current;
-        const force = Boolean(options && options.force);
-        if (!refresh || !originalFetch) {
-            return current && !accessExpired(current) ? current : null;
+        return { refresh, current: readRawAccess(), remember: refreshPersistent, revision: credentialRevision };
+    }
+
+    function ownsRenewalResult(attempt) {
+        return attempt.revision === credentialRevision
+            && readRawAccess() === attempt.current
+            && readRefresh() === attempt.refresh && refreshPersistent === attempt.remember;
+    }
+
+    function renewalRequest(refresh) {
+        const deviceId = getDeviceId();
+        return {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json', 'X-Linglish-Device': deviceId },
+            body: JSON.stringify({ refresh_token: refresh, device_id: deviceId }),
+        };
+    }
+
+    function finishRenewal(attempt, status, data) {
+        if (!ownsRenewalResult(attempt)) return null;
+        const token = data?.access_token;
+        if (status === 200 && typeof token === 'string' && usable(token)) {
+            const refresh = data.refresh_token || attempt.refresh;
+            if (conflictsWithSession(attempt.current, token) || conflictsWithSession(attempt.refresh, token)
+                || conflictsWithSession(refresh, token)) return attempt.current;
+            return persistSession(token, attempt.remember, refresh, data.device_id) ? token : null;
         }
-        if (!force && current && accessSecondsLeft(current) > 300) return current;
+        const reason = terminalRefreshReason(status, data);
+        if (reason) {
+            clearLocalCredentials();
+            terminalFailure = { revision: attempt.revision, reason };
+            return null;
+        }
+        return attempt.current;
+    }
+
+    async function refreshAccess() {
+        const attempt = readRenewalAttempt();
+        if (!attempt.refresh || !originalFetch) {
+            return attempt.current && !accessExpired(attempt.current) ? attempt.current : null;
+        }
         try {
-            const response = await originalFetch('/auth/refresh', {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-Linglish-Device': getDeviceId(),
-                },
-                body: JSON.stringify({ refresh_token: refresh, device_id: getDeviceId() }),
-            });
+            const response = await originalFetch(REFRESH_URL, renewalRequest(attempt.refresh));
             const data = await response.json().catch(function () { return {}; });
-            if (!ownsResult()) return null;
-            if (response.ok && data && data.access_token) {
-                if (!await installAccess(data.access_token, remember, revision) || revision !== credentialRevision) return null;
-                if (data.device_id) writeDeviceId(data.device_id);
-                writeRefresh(data.refresh_token || refresh, remember);
-                return data.access_token;
+            if (response.status === 200 && data?.access_token && mediaClearPromise) {
+                if (!ownsRenewalResult(attempt)) return null;
+                await mediaClearPromise;
             }
-            const reason = terminalRefreshReason(response.status, data);
-            if (reason) {
-                clearLocalCredentials();
-                terminalFailure = { revision, reason };
-                return null;
-            }
-            return current || null;
+            return finishRenewal(attempt, response.status, data);
         } catch (err) {
             console.warn('[AuthManager] Session refresh skipped:', err && err.message ? err.message : err);
-            return ownsResult() ? current : null;
+            return ownsRenewalResult(attempt) ? attempt.current : null;
         }
     }
 
@@ -601,34 +632,22 @@
     }
 
     function refreshAccessBlocking() {
-        const refresh = readRefresh();
-        const current = readRawAccess();
-        if (!refresh) return current && !accessExpired(current) ? current : null;
-        if (current && accessSecondsLeft(current) > 300) return current;
-        if (typeof XMLHttpRequest !== 'function') return current || null;
+        const attempt = readRenewalAttempt();
+        if (!attempt.refresh) return attempt.current && !accessExpired(attempt.current) ? attempt.current : null;
+        if (attempt.current && accessSecondsLeft(attempt.current) > RENEWAL_MARGIN) return attempt.current;
+        if (typeof XMLHttpRequest !== 'function') return attempt.current;
         try {
+            const request = renewalRequest(attempt.refresh);
             const xhr = new XMLHttpRequest();
-            xhr.open('POST', '/auth/refresh', false);
-            xhr.setRequestHeader('Content-Type', 'application/json');
-            xhr.setRequestHeader('X-Linglish-Device', getDeviceId());
-            xhr.send(JSON.stringify({ refresh_token: refresh, device_id: getDeviceId() }));
+            xhr.open(request.method, REFRESH_URL, false);
+            for (const [name, value] of Object.entries(request.headers)) xhr.setRequestHeader(name, value);
+            xhr.send(request.body);
             const data = xhr.status === 200 || xhr.status === 403 ? JSON.parse(xhr.responseText || '{}') : null;
-            if (xhr.status === 200) {
-                if (data && data.access_token) {
-                    if (data.device_id) writeDeviceId(data.device_id);
-                    writeRefresh(data.refresh_token || refresh, refreshPersistent);
-                    persistAccess(data.access_token, refreshPersistent);
-                    return data.access_token;
-                }
-            }
-            if (terminalRefreshReason(xhr.status, data)) {
-                clearLocalCredentials();
-                return null;
-            }
+            return finishRenewal(attempt, xhr.status, data);
         } catch (err) {
             console.warn('[AuthManager] Session refresh skipped:', err && err.message ? err.message : err);
+            return ownsRenewalResult(attempt) ? attempt.current : null;
         }
-        return current || null;
     }
 
     const APP_VERSION = '2024.12.16.002';

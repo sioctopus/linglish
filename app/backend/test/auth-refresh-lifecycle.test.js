@@ -9,16 +9,22 @@ const frontend = path.resolve(__dirname, '../../frontend');
 const source = fs.readFileSync(path.join(frontend, 'js/auth-manager.js'), 'utf8');
 const helperSource = fs.readFileSync(path.join(frontend, 'auth-helpers.js'), 'utf8');
 
-function storage(initial = {}) {
+function storage(initial = {}, writes = []) {
   const values = new Map(Object.entries(initial));
-  return { getItem: key => values.get(key) || null, setItem: (key, value) => values.set(key, String(value)), removeItem: key => values.delete(key) };
+  return {
+    getItem: key => values.get(key) || null,
+    setItem(key, value) { writes.push({ key, value: String(value) }); values.set(key, String(value)); },
+    removeItem: key => values.delete(key),
+  };
 }
-function jwt(exp) { return `eyJhbGciOiJub25lIn0.${Buffer.from(JSON.stringify({ sub: 7, exp })).toString('base64url')}.fixture`; }
+function jwt(exp, claims = {}) { return `eyJhbGciOiJub25lIn0.${Buffer.from(JSON.stringify({ sub: 7, exp, ...claims })).toString('base64url')}.fixture`; }
 function harness(options = {}) {
   let now = 1_800_000_000_000;
   let blocked = Boolean(options.blocked);
-  const local = storage(options.initial || {});
-  const session = storage(options.initialSession || {});
+  const localWrites = [];
+  const sessionWrites = [];
+  const local = storage(options.initial, localWrites);
+  const session = storage(options.initialSession, sessionWrites);
   const requests = [];
   const sandbox = {
     Headers, Uint8Array, atob, Promise, URL, URLSearchParams,
@@ -40,7 +46,7 @@ function harness(options = {}) {
   const context = vm.createContext(sandbox);
   vm.runInContext(source, context);
   return {
-    manager: sandbox.AuthManager, sandbox, context, requests, local, session,
+    manager: sandbox.AuthManager, sandbox, context, requests, local, session, localWrites, sessionWrites,
     advance(ms) { now += ms; }, block() { blocked = true; }, initialToken: jwt(1_800_003_600),
   };
 }
@@ -236,6 +242,141 @@ test('blocking startup refresh writes both access aliases using the existing ses
   assert.equal(h.session.getItem('linglish_token'), renewed);
   assert.equal(h.session.getItem('linglish_refresh_token'), 'rotated-refresh');
   assert.equal(h.local.getItem('authToken'), null);
+  assert.deepEqual(h.sessionWrites.filter(write => write.key === 'linglish_refresh_token').map(write => write.value),
+    ['rotated-refresh']);
+});
+
+test('startup renewal at the session tier replaces a stale higher-priority access alias', async () => {
+  const renewed = jwt(1_800_007_200, { sid: 'fixture-session' });
+  const h = harness({
+    initial: { authToken: jwt(1_800_000_100, { sid: 'fixture-session' }) },
+    initialSession: { linglish_refresh_token: 'session-refresh' },
+    XMLHttpRequest: class {
+      open() {}
+      setRequestHeader() {}
+      send() {
+        this.status = 200;
+        this.responseText = JSON.stringify({ access_token: renewed, refresh_token: 'rotated-refresh' });
+      }
+    },
+  });
+  assert.equal(h.manager.getToken(), renewed);
+  assert.equal(await h.manager.ready, renewed);
+  assert.equal(h.local.getItem('authToken'), null);
+  assert.equal(h.session.getItem('authToken'), renewed);
+});
+
+test('background renewal commits one refresh value to the current storage tier', async () => {
+  const h = harness({
+    initialSession: { authToken: jwt(1_800_003_600), linglish_refresh_token: 'initial-refresh' },
+  });
+  assert.ok(await h.manager.ensureSession({ force: true }));
+  assert.deepEqual(h.sessionWrites.filter(write => write.key === 'linglish_refresh_token').map(write => write.value),
+    ['rotated-refresh']);
+  assert.equal(h.localWrites.some(write => write.key === 'linglish_refresh_token'), false);
+});
+
+test('renewal leaves a lower-priority session-only access copy available in its tab', async () => {
+  const access = jwt(1_800_000_100, { sid: 'remembered-session' });
+  const refresh = jwt(1_800_086_400, { sid: 'remembered-session', typ: 'refresh' });
+  const tabAccess = jwt(1_800_007_200, { sub: 9, sid: 'tab-session' });
+  const renewed = jwt(1_800_009_000, { sid: 'remembered-session' });
+  const response = { access_token: renewed, refresh_token: refresh };
+  const options = {
+    initial: { authToken: access, linglish_refresh_token: refresh },
+    initialSession: { authToken: tabAccess },
+  };
+  const startup = harness({
+    ...options,
+    XMLHttpRequest: class {
+      open() {}
+      setRequestHeader() {}
+      send() { this.status = 200; this.responseText = JSON.stringify(response); }
+    },
+  });
+  const runtime = harness({ ...options, fetch: async () => new Response(JSON.stringify(response)) });
+  assert.equal(await startup.manager.ready, renewed);
+  assert.equal(await runtime.manager.ensureSession({ force: true }), renewed);
+  for (const h of [startup, runtime]) {
+    assert.equal(h.manager.getToken(), renewed);
+    assert.equal(h.session.getItem('authToken'), tabAccess);
+  }
+});
+
+test('startup and background renewal keep a mismatched account response out of storage', async () => {
+  const access = jwt(1_800_000_100, { sid: 'fixture-session' });
+  const refresh = jwt(1_800_086_400, { sid: 'fixture-session', typ: 'refresh' });
+  const unrelated = jwt(1_800_007_200, { sid: 'another-session' });
+  const response = { access_token: unrelated, refresh_token: 'unexpected-refresh', device_id: 'unexpected-device' };
+  const initial = { authToken: access, linglish_refresh_token: refresh };
+  const startup = harness({
+    initial,
+    XMLHttpRequest: class {
+      open() {}
+      setRequestHeader() {}
+      send() { this.status = 200; this.responseText = JSON.stringify(response); }
+    },
+  });
+  const runtime = harness({ initial, fetch: async () => new Response(JSON.stringify(response)) });
+  assert.equal(await startup.manager.ready, access);
+  assert.equal(await runtime.manager.ensureSession({ force: true }), access);
+  for (const h of [startup, runtime]) {
+    assert.equal(h.manager.getToken(), access);
+    assert.equal(h.local.getItem('linglish_refresh_token'), refresh);
+    assert.notEqual(h.local.getItem('linglish_device_id'), response.device_id);
+  }
+});
+
+test('background renewal awaiting media cleanup cannot overwrite a newer stored session', async () => {
+  let releaseDelete;
+  let readResponse;
+  const responseRead = new Promise(resolve => { readResponse = resolve; });
+  const newAccess = jwt(1_800_008_000, { sub: 9, sid: 'another-tab' });
+  const h = harness({
+    fetch: async () => ({
+      status: 200, ok: true,
+      json: async () => {
+        readResponse();
+        return { access_token: jwt(1_800_007_200), refresh_token: 'rotated-refresh' };
+      },
+    }),
+  });
+  h.sandbox.LinglishMediaSession = { clear: () => new Promise(resolve => { releaseDelete = resolve; }) };
+  const clearing = h.manager.clearToken({ skipRevoke: true });
+  h.local.setItem('authToken', h.initialToken);
+  h.local.setItem('linglish_refresh_token', 'initial-refresh');
+  const pending = h.manager.ensureSession({ force: true });
+  await responseRead;
+  await new Promise(setImmediate);
+  h.local.setItem('authToken', newAccess);
+  h.local.setItem('linglish_refresh_token', 'another-tab-refresh');
+  releaseDelete();
+  await clearing;
+  assert.equal(await pending, null);
+  assert.equal(h.manager.getToken(), newAccess);
+  assert.equal(h.local.getItem('linglish_refresh_token'), 'another-tab-refresh');
+});
+
+test('a superseded renewal settles while a later sign-out still clears media', async () => {
+  let releaseFetch;
+  let releaseDelete;
+  const response = new Promise(resolve => { releaseFetch = resolve; });
+  const h = harness({
+    initial: { authToken: jwt(1_800_003_600), linglish_refresh_token: 'previous-refresh' },
+    fetch: () => response,
+  });
+  h.sandbox.LinglishMediaSession = { clear: () => new Promise(resolve => { releaseDelete = resolve; }) };
+  const pending = h.manager.ensureSession({ force: true });
+  const clearing = h.manager.clearToken({ skipRevoke: true });
+  releaseFetch({ status: 200, ok: true, json: async () => ({ access_token: jwt(1_800_007_200) }) });
+  const settledDuringClear = await Promise.race([
+    pending.then(() => true),
+    new Promise(resolve => setImmediate(() => resolve(false))),
+  ]);
+  releaseDelete();
+  await clearing;
+  assert.equal(await pending, null);
+  assert.equal(settledDuringClear, true);
 });
 
 test('cookie fallback writes, reads and removes both access aliases when web storage is blocked', async () => {
