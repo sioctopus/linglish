@@ -11,7 +11,8 @@ const knownLogSites = [
   'frontend/mobile-auth.html',
   'frontend/mobile-auth.js',
   'frontend/js/auth-manager.js',
-  'frontend/js/app/main.js',
+  'frontend/index-desktop.html',
+  'frontend/stats-desktop.html',
   'frontend/reader.html',
   'frontend/pdf-reader.html',
   'frontend/mobile-explore.html',
@@ -106,9 +107,11 @@ test('logout and account-switch paths clear the media cookie through the shared 
   assert.match(authManager, /setToken:[\s\S]*?installAccess\(/);
   assert.match(authManager, /clearToken[\s\S]*?clearMediaSession/);
 
-  const appMain = read('frontend/js/app/main.js');
-  assert.match(appMain, /logout-btn[\s\S]*?clearMediaSession/);
-  assert.match(appMain, /catch \(err\)[\s\S]*?clearMediaSession/);
+  const desktopHome = read('frontend/index-desktop.html');
+  assert.match(desktopHome, /window\.logout[\s\S]*?window\.AuthManager\?\.clearToken\(\)/);
+  assert.match(desktopHome, /window\.handleAuth[\s\S]*?manager\?\.saveLogin\(session, true\)/);
+  assert.doesNotMatch(desktopHome, /\/auth\/guest/);
+  assert.doesNotMatch(desktopHome, /caches\.keys/);
 
   const authPage = read('frontend/mobile-auth.html');
   assert.doesNotMatch(read('frontend/desktop-auth.html'), /['"](?:authToken|linglish_token|linglish_refresh_token)['"]/);
@@ -127,8 +130,6 @@ test('logout and account-switch paths clear the media cookie through the shared 
   assert.match(practice, /await window\.AuthManager\.clearToken\(\)/);
   assert.doesNotMatch(practice, /\/auth\/guest/);
 
-  const appMainSource = read('frontend/js/app/main.js');
-  assert.doesNotMatch(appMainSource, /\/auth\/guest/);
 });
 
 test('PDF route logs only query-free request paths or anonymous error codes', () => {

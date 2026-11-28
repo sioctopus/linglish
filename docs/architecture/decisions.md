@@ -211,3 +211,13 @@ Removing authenticated retry would require the learner to repeat a failed submis
 The browser keeps the latest deliberate survey. Opening the training page as a different user does not adopt or erase an owned survey. An account can retry its draft after signing in again because ownership is the account subject, while each in-flight write is scoped to its initiating session. A temporary guest can synchronize its preview once and leave the survey available for registration. Successful registration acknowledges only the snapshot it submitted with the installed session.
 
 The plan owner serializes profile uploads by account. A brief separate storage lock coordinates claims and acknowledgements across participating tabs when Web Locks is available. The fallback serializes within each page and verifies the exact stored revision before uploading or acknowledging. Concurrent adoption of an older unowned draft across tabs without Web Locks remains best effort. The backend profile HTTP contract, field names, and authorization policy are unchanged.
+
+## 022. The public web has one active entry graph
+
+The initial public index already routed to the device router. No released page, extension, service worker, manifest, API route or documented integration loads the old root app.js graph. The desktop home and statistics page were the only production callers of its auth exports. The YouTube player and lazy loader in the same directory are live media helpers with independent callers.
+
+Retaining a compatibility wrapper would keep unused UI, retry and session code behind a second public asset. The desktop modal installs issued credentials through AuthManager and stores only presentation details. Its submitted action remains fixed while the response is pending. Signup continues to the welcome page and login stays on home. Guest state goes through GuestCheck. Logout delegates revocation and media cleanup to AuthManager and public asset caches stay under the service worker’s lifecycle.
+
+Home and statistics use the initiating session for protected profile requests and skip stale completions. Home’s level switch had no rendered controls or writer. Its unused handler and placeholder were removed while the level-aware training links still use the scoped profile. Statistics gathers the profile and metrics in one session before painting. The display-memory fallback for home and the browser-wide gamification cache remain separate browser state, and are recorded as further ownership work.
+
+After migrating those two imports, the root entry and its ten private modules were removed. A source gate resolves local JS asset references and rejects references to the removed graph. The retired asset URLs now use the normal static 404 path.

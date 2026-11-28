@@ -208,16 +208,24 @@ test('continue from the real phone homepage restores the saved video position', 
   assert.equal(new URL(page.url()).searchParams.get('videoId'), '1');
 });
 
-test('real homepage logout restores the login action without reloading', { timeout: 15000 }, async (t) => {
+test('real homepage logout restores login and preserves public cache entries', { timeout: 15000 }, async (t) => {
   const context = await contextFor(t, 393, 852);
   const page = await context.newPage();
   page.on('dialog', dialog => dialog.accept());
   await page.goto(origin + '/index-desktop.html');
+  await page.evaluate(() => caches.open('public-fixture'));
   await page.getByRole('button', { name: '我的', exact: true }).click();
-  await page.getByRole('button', { name: '退出登录', exact: true }).click();
+  const access = await page.evaluate(() => AuthManager.getToken());
+  const [revocation] = await Promise.all([
+    page.waitForRequest(req => new URL(req.url()).pathname === '/auth/logout' && req.method() === 'POST'),
+    page.waitForRequest(req => new URL(req.url()).pathname === '/auth/media-session' && req.method() === 'DELETE'),
+    page.getByRole('button', { name: '退出登录', exact: true }).click(),
+  ]);
+  assert.equal(revocation.headers().authorization, 'Bearer ' + access);
   await page.locator('#guest-actions').waitFor({ state: 'visible' });
   assert.equal(await page.locator('#guest-actions').getByRole('button', { name: '登录', exact: true }).isVisible(), true);
   assert.equal(await page.locator('.lx-home-bottom-nav').isVisible(), false);
+  assert.equal(await page.evaluate(() => caches.has('public-fixture')), true);
 });
 
 test('first-run phone setup fits in a dismissible bottom sheet', { timeout: 15000 }, async (t) => {
@@ -838,6 +846,122 @@ for (const layout of ['desktop', 'mobile']) {
   });
 }
 
+for (const action of ['login', 'register']) {
+  test('desktop modal finishes submitted ' + action + ' after the form mode changes', { timeout: 15000 }, async (t) => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+    t.after(() => context.close());
+    const access = 'eyJhbGciOiJub25lIn0.' + Buffer.from(JSON.stringify({
+      sub: 7, sid: 'desktop-modal', exp: 4102444800,
+    })).toString('base64url') + '.fixture';
+    await context.addInitScript(() => localStorage.setItem('linglish_onboarding_done', '1'));
+    let releaseLogin;
+    const login = new Promise(resolve => { releaseLogin = resolve; });
+    t.after(releaseLogin);
+    await context.route('**/*', async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== origin) return route.abort();
+      if (url.pathname === '/auth/' + action) {
+        await login;
+        return route.fulfill({ json: { access_token: access, refresh_token: 'modal-issued-refresh', user: { id: 7 } } });
+      }
+      if (url.pathname === '/welcome.html') return route.fulfill({ contentType: 'text/html', body: '<title>Welcome fixture</title>' });
+      if (url.pathname === '/users/me') {
+        return route.fulfill({ json: { id: 7, username: 'Modal Learner', level: 'beginner', email_verified: true } });
+      }
+      if (['fetch', 'xhr'].includes(request.resourceType()) && !/\.(js|css|html|json)$/.test(url.pathname)) {
+        return route.fulfill({ json: { ok: true, items: [] } });
+      }
+      return route.continue();
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(4000);
+    await page.goto(origin + '/index-desktop.html');
+    await page.evaluate(mode => {
+      if (mode === 'login') window.showLogin({ userInitiated: true });
+      else window.showRegister({ userInitiated: true });
+    }, action);
+    await page.locator('#email').fill('modal@example.invalid');
+    await page.locator('#password').fill('fixture-password');
+    const [submitted] = await Promise.all([
+      page.waitForRequest(request => new URL(request.url()).pathname === '/auth/' + action),
+      page.locator('#authForm button[type="submit"]').click(),
+    ]);
+    const credentials = { email: 'modal@example.invalid', password: 'fixture-password' };
+    assert.deepEqual(submitted.postDataJSON(), action === 'login' ? credentials : { ...credentials, level: 'beginner' });
+    await page.evaluate(() => window.switchMode());
+    const event = page.waitForRequest(request => request.method() === 'POST' &&
+      ['login_success', 'register_success'].includes(request.postDataJSON()?.event_name));
+    releaseLogin();
+    const completed = await event;
+    assert.equal(completed.postDataJSON().event_name, action + '_success');
+    assert.equal(completed.headers().authorization, 'Bearer ' + access);
+    await page.locator('#user-display-name').getByText('Modal Learner').waitFor();
+    assert.equal(await page.locator('#loginModal').isVisible(), false);
+    assert.equal(await page.evaluate(() => AuthManager.getToken()), access);
+    assert.equal(await page.evaluate(() => localStorage.getItem('userEmail')), 'modal@example.invalid');
+    if (action === 'register') await page.waitForURL('**/welcome.html');
+    else assert.equal(new URL(page.url()).pathname, '/index-desktop.html');
+  });
+}
+
+for (const pagePath of ['/stats-desktop.html', '/index-desktop.html']) {
+  test(pagePath + ' discards a held profile load when another account signs in', { timeout: 15000 }, async (t) => {
+    const stats = pagePath === '/stats-desktop.html';
+    const profileHeading = stats ? '#profile-name' : '#user-display-name';
+    const followupPath = stats ? '/training/stats' : '/auth/profile';
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+    t.after(() => context.close());
+    const credential = sub => 'eyJhbGciOiJub25lIn0.' + Buffer.from(JSON.stringify({
+      sub, sid: 'desktop-stats-' + sub, exp: 4102444800,
+    })).toString('base64url') + '.fixture';
+    const previous = credential(7);
+    const current = credential(9);
+    await context.addInitScript(() => localStorage.setItem('linglish_onboarding_done', '1'));
+    await context.addCookies([{ name: 'authToken', value: previous, url: origin }]);
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    t.after(release);
+    await context.route('**/*', async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== origin) return route.abort();
+      if (url.pathname === '/users/me') {
+        if (request.headers().authorization === 'Bearer ' + previous) {
+          await held;
+          return route.fulfill({ json: { id: 7, username: 'Previous Learner' } });
+        }
+        return route.fulfill({ json: { id: 9, username: 'Current Learner' } });
+      }
+      if (url.pathname === '/training/stats') return route.fulfill({ json: { words_mastered: 17 } });
+      if (['fetch', 'xhr'].includes(request.resourceType()) && !/\.(js|css|html|json)$/.test(url.pathname)) {
+        return route.fulfill({ json: { ok: true, items: [] } });
+      }
+      return route.continue();
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(4000);
+    const [first] = await Promise.all([
+      page.waitForRequest(req => new URL(req.url()).pathname === '/users/me'),
+      page.goto(origin + pagePath),
+    ]);
+    assert.equal(first.headers().authorization, 'Bearer ' + previous);
+    assert.equal(await page.evaluate(token => AuthManager.saveLogin({ access_token: token }, true), current), true);
+    const extra = page.waitForRequest(req => new URL(req.url()).pathname === followupPath, { timeout: 1000 })
+      .catch(error => { if (error.name === 'TimeoutError') return null; throw error; });
+    release();
+    assert.equal((await extra)?.headers().authorization ?? null, null);
+    assert.doesNotMatch(await page.locator(profileHeading).textContent(), /Previous Learner/);
+    await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === followupPath),
+      page.reload(),
+    ]);
+    await page.locator(profileHeading).getByText('Current Learner').waitFor();
+    if (stats) await page.locator('#stat-words').getByText('17 个').waitFor();
+    else assert.equal(await page.locator('#level-switch').count(), 0);
+  });
+}
+
 test('desktop home sends managed Bearer tracking and falls back if an anonymous beacon is rejected', { timeout: 15000 }, async (t) => {
   const context = await contextFor(t, 1280, 800);
   await context.addInitScript(() => {
@@ -914,7 +1038,7 @@ test('landing shows a cookie-backed account and waits for managed sign-out', { t
   assert.equal(revocations.length, 1);
   assert.equal(revocations[0].refresh_token, 'fixture-landing-refresh');
   assert.equal(mediaDeletes, 1);
-  assert.equal(await page.locator('#hero-starter').isVisible(), true);
+  await page.locator('#hero-starter').waitFor({ state: 'visible' });
 });
 
 test('today leaves a replacement account intact when its previous profile request gets 401', { timeout: 15000 }, async (t) => {

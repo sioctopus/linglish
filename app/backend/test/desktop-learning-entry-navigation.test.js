@@ -22,6 +22,26 @@ test('web entry routing and tracking load AuthManager without credential alias f
   }
 });
 
+test('the released web shell and its service worker have no dependencies on the retired app graph', () => {
+  const retiredModules = ['api', 'auth', 'dictogloss', 'main', 'shadow-practice', 'state',
+    'stats-refresh', 'timer-432', 'ui-manager', 'vocabulary'];
+  const retired = new Set(['/app.js', ...retiredModules.map(name => '/js/app/' + name + '.js')]);
+  for (const asset of retired) {
+    assert.equal(fs.existsSync(path.join(frontend, asset)), false, asset + ' should remain retired');
+  }
+  const files = fs.readdirSync(frontend, { recursive: true, withFileTypes: true });
+  for (const file of files) {
+    if (!file.isFile() || !/\.(?:html|js|json|webmanifest)$/.test(file.name)) continue;
+    const filename = path.join(file.parentPath, file.name);
+    const relative = path.relative(frontend, filename).split(path.sep).join('/');
+    const source = fs.readFileSync(filename, 'utf8');
+    for (const match of source.matchAll(/["'`]((?!https?:)[^"'`\s]+\.js)(?=[?#"'`])/g)) {
+      const address = new URL(match[1], 'https://example.invalid/' + relative);
+      assert.ok(address.origin !== 'https://example.invalid' || !retired.has(address.pathname), relative + ' imports ' + match[1]);
+    }
+  }
+});
+
 test('home normal training stays ordinary while Today first lesson uses the focus contract', () => {
   const home = fs.readFileSync(homePath, 'utf8');
   const html = fs.readFileSync(todayPath, 'utf8');

@@ -165,3 +165,11 @@ The versioned plan owner replaces the shared pending flag and the duplicate prof
 The desktop and mobile Chromium regressions turned red before the change and now verify that another account skips the upload, the initiating account can retry after a fresh sign-in, and a completed plan is not sent twice. Both registration layouts also verified the temporary guest handoff through the actual form. The review identified and rechecked upload ordering, storage readback, and account changes during registration completion.
 
 The backend suite passed 1,576 tests with 36 skips. All 66 browser checks passed. The Web Locks fallback and the single current survey policy are recorded in Decision 021.
+
+## Batch 22. Retire the legacy web shell and unify desktop session use
+
+Migrated the desktop modal and statistics page to AuthManager, then removed the root app.js and ten private modules. The player and lazy loader still serve the reader pages. Public page routes and practice API contracts are preserved.
+
+The browser reproduced a login retagged as registration, a logout purging public caches, and requests or UI updates continuing from an earlier session in both desktop views. Five Chromium cases verify login and registration payloads and completion, protected logout with public-cache retention, and safe account replacement in the two views. A source gate blocks reintroduction of the old dependency graph.
+
+Independent review confirmed the retired dependency graph, worker cache boundary and kept API shapes. The backend suite passed 1,577 tests with 36 skips. All 70 browser checks passed. The next trace reproduced an old mobile dialogue assessment clearing a replacement session after a late 401.

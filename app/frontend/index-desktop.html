@@ -606,115 +606,6 @@
       box-shadow: none;
     }
 
-    /* 首页不展示学习等级栏 */
-    .level-switch {
-      display: none !important;
-    }
-
-    .level-switch[hidden] {
-      display: none !important;
-    }
-
-    /* 学习等级选择器（保留样式供其它逻辑引用，本页隐藏） */
-    .level-switch-legacy {
-      position: relative;
-      display: inline-flex;
-      align-items: center;
-      gap: 0.6rem;
-      padding: 0.35rem 0.45rem;
-      border-radius: var(--radius);
-      background: #f8fafc;
-      border: 1px solid var(--line);
-      box-shadow: none;
-    }
-
-    .level-label {
-      font-size: 0.78rem;
-      font-weight: 800;
-      color: var(--ink-500);
-      padding-left: 0.35rem;
-      letter-spacing: 0;
-      text-transform: uppercase;
-    }
-
-    .level-switch .btn {
-      padding: 0.5rem 1.05rem;
-      font-size: 0.9rem;
-      border-radius: var(--radius);
-      box-shadow: none;
-      background: white;
-      border: 1px solid var(--line);
-      color: var(--primary);
-    }
-
-    .level-menu {
-      position: absolute;
-      top: calc(100% + 0.6rem);
-      right: 0;
-      background: #fff;
-      border: 1px solid rgba(229, 231, 235, 0.9);
-      border-radius: var(--radius);
-      padding: 0.6rem;
-      min-width: 320px;
-      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.14);
-      display: none;
-      z-index: 120;
-    }
-
-    .level-menu.show {
-      display: block;
-    }
-
-    .level-opt {
-      display: flex;
-      gap: 0.75rem;
-      align-items: flex-start;
-      padding: 0.7rem 0.75rem;
-      border-radius: var(--radius);
-      cursor: pointer;
-      transition: background 0.15s ease;
-      border: 1px solid transparent;
-    }
-
-    .level-opt:hover {
-      background: #f9fafb;
-    }
-
-    .level-opt.active {
-      background: rgba(15, 118, 110, 0.08);
-      border-color: rgba(15, 118, 110, 0.25);
-    }
-
-    .level-opt .icon {
-      font-size: 1.15rem;
-      line-height: 1;
-      margin-top: 0.1rem;
-    }
-
-    .level-opt .title {
-      font-weight: 800;
-      color: #111827;
-      font-size: 0.95rem;
-    }
-
-    .level-opt .desc {
-      margin-top: 0.25rem;
-      color: #6b7280;
-      font-size: 0.82rem;
-      line-height: 1.25;
-    }
-
-    .level-hint {
-      margin-top: 0.55rem;
-      padding: 0.7rem 0.75rem;
-      border-radius: var(--radius);
-      background: rgba(15, 118, 110, 0.08);
-      border: 1px solid rgba(15, 118, 110, 0.2);
-      color: var(--ink-700);
-      font-size: 0.82rem;
-      line-height: 1.25;
-    }
-
     /* Hero区域 */
     .hero {
       display: grid;
@@ -4928,10 +4819,6 @@
         display: none !important;
       }
 
-      .level-switch {
-        display: none !important;
-      }
-
       .nav-buttons,
       .user-info {
         display: inline-flex !important;
@@ -5542,7 +5429,6 @@
     </div>
 
     <!-- 本页不展示学习等级栏，等级在训练页内调整 -->
-    <div class="level-switch" id="level-switch" hidden aria-hidden="true"></div>
 
     <!-- 未登录状态 -->
     <div id="guest-actions" class="nav-buttons">
@@ -6930,6 +6816,7 @@
 
   <script src="./js/visitor-context.js?v=1"></script>
   <script src="./js/auth-manager.js?v=2026112715"></script>
+  <script src="./guest-check.js?v=2026112708"></script>
   <script src="./js/oauth-bootstrap.js?v=2026112711"></script>
   <script>
     (function prefillSavedAccount() {
@@ -6981,11 +6868,6 @@
     }
 
     // ===== Learning level (homepage) =====
-    const LEVELS = {
-      beginner: { key: 'beginner', label: '初级', icon: '🌱' },
-      intermediate: { key: 'intermediate', label: '中级', icon: '🌿' },
-      advanced: { key: 'advanced', label: '高级', icon: '🌳' },
-    };
     let currentVideoHref = './video-reader-desktop.html?v=2026103101';
     function normalizeLevel(raw) {
       const v = String(raw || '').trim().toLowerCase();
@@ -7348,25 +7230,6 @@
       modal.hidden = false;
       try { localStorage.setItem('linglish_recall_shown_day', todayKey); } catch (_) { }
     }
-    function renderLevelUI(level) {
-      const lv = normalizeLevel(level) || 'beginner';
-      const meta = LEVELS[lv] || LEVELS.beginner;
-      const switchWrap = document.getElementById('level-switch');
-      const btnText = document.getElementById('level-btn-text');
-      const menu = document.getElementById('level-menu');
-      // 首页不展示学习等级栏
-      if (switchWrap) {
-        switchWrap.hidden = true;
-        switchWrap.setAttribute('aria-hidden', 'true');
-      }
-      if (btnText) btnText.textContent = `${meta.icon} ${meta.label}`;
-      if (menu) {
-        menu.querySelectorAll('.level-opt').forEach(opt => {
-          opt.classList.toggle('active', opt.dataset.level === lv);
-        });
-      }
-      applyLevelToLinks(lv);
-    }
     async function loadLevelFromProfile(token) {
       if (!token) return null;
       try {
@@ -7378,49 +7241,7 @@
         return null;
       }
     }
-    async function saveLevelToProfile(token, level) {
-      const lv = normalizeLevel(level);
-      if (!token || !lv) return false;
-      // Guests can switch locally; don't persist to profile
-      try { if (localStorage.getItem('is_guest') === 'true') return false; } catch (_) { }
-      try {
-        const r = await fetch('/auth/profile', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-          body: JSON.stringify({ level: lv }),
-        });
-        return r.ok;
-      } catch (_) {
-        return false;
-      }
-    }
-    function bindLevelUI(getTokenFn) {
-      const btn = document.getElementById('level-btn');
-      const menu = document.getElementById('level-menu');
-      if (!btn || !menu) return;
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        menu.classList.toggle('show');
-        trackEvent('level_menu_toggle', { open: menu.classList.contains('show') });
-      });
-      document.addEventListener('click', () => menu.classList.remove('show'));
-      menu.addEventListener('click', (e) => e.stopPropagation());
-      menu.querySelectorAll('.level-opt').forEach(opt => {
-        opt.addEventListener('click', async () => {
-          const lv = normalizeLevel(opt.dataset.level);
-          if (!lv) return;
-          setStoredActiveLevel(lv);
-          renderLevelUI(lv);
-          trackEvent('level_switch', { level: lv });
-          const tk = typeof getTokenFn === 'function' ? getTokenFn() : null;
-          await saveLevelToProfile(tk, lv);
-          menu.classList.remove('show');
-        });
-      });
-    }
-
-    async function trackEvent(name, properties = {}) {
-      const token = window.AuthManager?.getToken();
+    async function trackEvent(name, properties = {}, token = window.AuthManager?.getToken()) {
       const visitorId = window.LinglishVisitor?.getId() ?? null;
       const isGuest = (() => {
         try { return localStorage.getItem('is_guest') === 'true'; } catch (_) { return false; }
@@ -8121,22 +7942,8 @@
 
     // 检查登录状态
     function checkAuthStatus() {
-      // IMPORTANT: Use AuthManager.getToken() instead of direct localStorage access
-      // This handles storage access errors and supports fallback to Cookies/Memory
-      const token = window.AuthManager ? window.AuthManager.getToken() : null;
-
-      let isGuest = false;
-      try {
-        isGuest = localStorage.getItem('is_guest') === 'true';
-      } catch (e) {
-        console.warn('[index-desktop] Failed to read is_guest:', e.message);
-      }
-
-      return {
-        isLoggedIn: !!token,
-        isGuest: isGuest,
-        token: token
-      };
+      const token = window.AuthManager?.getToken();
+      return { isLoggedIn: Boolean(token), isGuest: window.GuestCheck.isGuest(), token };
     }
 
     // 更新用户界面
@@ -8150,7 +7957,6 @@
       const heroUserActions = document.getElementById('hero-user-actions');
       const ctaGuestBtn = document.getElementById('cta-guest-btn');
       const ctaUserBtn = document.getElementById('cta-user-btn');
-      const levelSwitch = document.getElementById('level-switch');
       const navLinks = document.getElementById('nav-links');
       const secondarySections = document.querySelectorAll('[data-role="secondary-section"]');
       const guestBanner = document.getElementById('guest-banner');
@@ -8171,7 +7977,6 @@
         if (ctaGuestBtn) ctaGuestBtn.hidden = false;
         if (ctaUserBtn) ctaUserBtn.hidden = true;
         // Reduce first-screen decision points: hide optional controls/sections until user is in a session
-        if (levelSwitch) levelSwitch.hidden = true;
         if (navLinks) navLinks.hidden = true;
         secondarySections.forEach((el) => { try { el.hidden = true; } catch (_) { } });
         if (guestBanner) guestBanner.hidden = true;
@@ -8179,10 +7984,6 @@
         // Keep links consistent for guests (default beginner, but allow remembered preference)
         const lv = getStoredActiveLevel() || 'beginner';
         setStoredActiveLevel(lv);
-        try {
-          bindLevelUI(() => null);
-          renderLevelUI(lv);
-        } catch (_) { }
         applyLevelToLinks(lv);
         return;
       }
@@ -8205,12 +8006,7 @@
 
       if (auth.isGuest) {
         // 游客模式
-        let guestId = '';
-        try {
-          guestId = localStorage.getItem('guest_id') || '';
-        } catch (e) {
-          console.warn('[index-desktop] Failed to read guest_id:', e.message);
-        }
+        const guestId = window.GuestCheck.getGuestId();
         if (userDisplayName) {
           userDisplayName.textContent = guestId ? `游客 ${guestId}` : '游客';
         }
@@ -8219,13 +8015,13 @@
         if (guestConvert) guestConvert.hidden = false;
         // Guests can still switch view-level (local only)
         try {
-          bindLevelUI(() => null);
           const lv = getStoredActiveLevel() || 'beginner';
           setStoredActiveLevel(lv);
-          renderLevelUI(lv);
+          applyLevelToLinks(lv);
         } catch (_) { }
       } else {
         // 正常用户 - 尝试从API获取用户信息
+        const currentAccess = () => window.AuthManager?.getTokenForSession(auth.token);
         try {
           const response = await fetch('/users/me', {
             headers: {
@@ -8233,8 +8029,10 @@
             }
           });
 
+          if (!currentAccess()) return;
           if (response.ok) {
             const user = await response.json();
+            if (!currentAccess()) return;
 
             // 显示用户名或邮箱
             if (userDisplayName) {
@@ -8271,12 +8069,12 @@
 
             // Level: stored override > profile > user.level > beginner
             try {
-              bindLevelUI(() => auth.token);
               const stored = getStoredActiveLevel();
-              const profileLv = await loadLevelFromProfile(auth.token);
+              const profileLv = await loadLevelFromProfile(currentAccess());
+              if (!currentAccess()) return;
               const lv = stored || profileLv || normalizeLevel(user.level) || 'beginner';
               setStoredActiveLevel(lv);
-              renderLevelUI(lv);
+              applyLevelToLinks(lv);
             } catch (_) { }
             if (guestBanner) guestBanner.hidden = true;
             if (guestConvert) guestConvert.hidden = true;
@@ -8308,15 +8106,15 @@
               }
             }
             try {
-              bindLevelUI(() => auth.token);
               const stored = getStoredActiveLevel() || 'beginner';
               setStoredActiveLevel(stored);
-              renderLevelUI(stored);
+              applyLevelToLinks(stored);
             } catch (_) { }
             if (guestBanner) guestBanner.hidden = true;
             if (guestConvert) guestConvert.hidden = true;
           }
         } catch (err) {
+          if (!currentAccess()) return;
           console.warn('Failed to fetch user info:', err);
           // 使用缓存数据
           const email = localStorage.getItem('userEmail') || sessionStorage.getItem('userEmail');
@@ -8327,10 +8125,9 @@
           if (guestBanner) guestBanner.hidden = true;
           if (guestConvert) guestConvert.hidden = true;
           try {
-            bindLevelUI(() => auth.token);
             const stored = getStoredActiveLevel() || 'beginner';
             setStoredActiveLevel(stored);
-            renderLevelUI(stored);
+            applyLevelToLinks(stored);
           } catch (_) { }
         }
       }
@@ -8343,39 +8140,16 @@
       }
 
       try {
-        // 清除所有认证信息 - Use AuthManager for tokens
-        if (window.AuthManager) {
-          window.AuthManager.clearToken();
-        }
-
-        // Clear other user-related data
+        const clearing = window.AuthManager?.clearToken();
+        window.GuestCheck.clearGuestFlags();
         try {
-          localStorage.removeItem('is_guest');
-          localStorage.removeItem('guest_id');
           localStorage.removeItem('userEmail');
           localStorage.removeItem('membership_type');
           localStorage.removeItem('linglish_stage_type_scale');
-        } catch (e) {
-          console.warn('[logout] localStorage clear failed:', e.message);
-        }
-
-        try {
-          sessionStorage.removeItem('is_guest');
-          sessionStorage.removeItem('guest_id');
-          sessionStorage.removeItem('userEmail');
-        } catch (e) {
-          console.warn('[logout] sessionStorage clear failed:', e.message);
-        }
-
-        // 清除缓存
-        if ('caches' in window) {
-          caches.keys().then(names => {
-            names.forEach(name => caches.delete(name));
-          });
-        }
-
-        // 更新UI
+        } catch (_) { }
+        try { sessionStorage.removeItem('userEmail'); } catch (_) { }
         await updateUserUI();
+        await clearing;
       } catch (err) {
         console.error('Logout error:', err);
         if (typeof GlobalUI !== 'undefined') {
@@ -8989,116 +8763,62 @@
 
   </script>
   <script type="module">
-    import { persistAuthSession } from './js/app/auth.js?v=2026112711';
+    window.handleAuth = async function (event) {
+      event.preventDefault();
+      const submit = event.target.querySelector('button[type="submit"]');
+      if (submit.disabled) return;
 
-    // 登录函数
-    async function login(email, password) {
-      const response = await fetch('/auth/login', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ email, password })
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.message || '登录失败');
-      }
-
-      return {
-        token: data.access_token || data.token,
-        user: data.user,
-        session: data
-      };
-    }
-
-    // 注册函数
-    async function register(email, password, level) {
-      const response = await fetch('/auth/register', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ email, password, level: level || 'beginner' })
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.message || '注册失败');
-      }
-
-      return {
-        token: data.access_token || data.token,
-        user: data.user,
-        session: data
-      };
-    }
-
-    window.handleAuth = async function (e) {
-      e.preventDefault();
+      const loginMode = isLoginMode;
+      const action = loginMode ? 'login' : 'register';
       const email = document.getElementById('email').value;
       const password = document.getElementById('password').value;
-      const submitBtn = e.target.querySelector('button[type="submit"]');
-
-      submitBtn.disabled = true;
-      submitBtn.textContent = isLoginMode ? '登录中...' : '注册中...';
+      const payload = loginMode ? { email, password } : { email, password, level: 'beginner' };
+      submit.disabled = true;
+      submit.textContent = loginMode ? '登录中...' : '注册中...';
 
       try {
-        let result;
-        if (isLoginMode) {
-          trackEvent('login_submit', { source: 'modal' });
-          result = await login(email, password);
-        } else {
-          // Two-step registration: no level sent, user will select on welcome page
-          trackEvent('register_submit', { source: 'modal' });
-          result = await register(email, password, null);
+        trackEvent(action + '_submit', { source: 'modal' });
+        const response = await fetch('/auth/' + action, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const session = await response.json();
+        const issued = session.access_token || session.token || session.accessToken;
+        if (!response.ok || !issued) {
+          throw new Error(session.message || (loginMode ? '登录失败，请检查邮箱和密码' : '注册失败，请重试'));
         }
 
-        if (result && result.token) {
-          if (!await persistAuthSession(result.token, email, { remember: true, session: result.session })) {
-            throw new Error('浏览器未能保存登录会话，请重试。');
-          }
-          trackEvent(isLoginMode ? 'login_success' : 'register_success');
+        const manager = window.AuthManager;
+        if (!await manager?.saveLogin(session, true)) {
+          throw new Error('浏览器未能保存登录会话，请重试。');
+        }
+        const access = manager.getTokenForSession(issued);
+        if (!access) return;
+        window.GuestCheck.clearGuestFlags();
+        try {
+          localStorage.setItem('userEmail', email);
+          if (session.user?.membership_type) localStorage.setItem('membership_type', session.user.membership_type);
+        } catch (_) { }
+        trackEvent(action + '_success', {}, access);
+        closeModal();
+        await updateUserUI();
+        if (!manager.getTokenForSession(issued)) return;
 
-          // 获取并保存用户会员信息
-          if (result.user) {
-            try {
-              if (result.user.membership_type) {
-                localStorage.setItem('membership_type', result.user.membership_type);
-              }
-            } catch (e) {
-              console.warn('Cannot save membership type:', e);
-            }
-          }
-
-          closeModal();
-          await updateUserUI();
-
-          if (isLoginMode) {
-            if (typeof GlobalUI !== 'undefined') GlobalUI.showToast('登录成功', 'success');
-          } else {
-            setTimeout(() => {
-              window.location.href = './welcome.html';
-            }, 1000);
-          }
+        if (loginMode) {
+          if (typeof GlobalUI !== 'undefined') GlobalUI.showToast('登录成功', 'success');
         } else {
-          const errMsg = isLoginMode ? '登录失败，请检查邮箱和密码' : '注册失败，请重试';
-          if (typeof GlobalUI !== 'undefined') {
-            GlobalUI.showToast(errMsg, 'error');
-          }
+          setTimeout(() => {
+            if (manager.getTokenForSession(issued)) window.location.href = './welcome.html';
+          }, 1000);
         }
       } catch (err) {
         console.error('Auth error:', err);
-        const errMsg = err.message || (isLoginMode ? '登录失败' : '注册失败');
-        if (typeof GlobalUI !== 'undefined') {
-          GlobalUI.showToast(errMsg, 'error');
-        }
+        const message = err.message || (loginMode ? '登录失败' : '注册失败');
+        if (typeof GlobalUI !== 'undefined') GlobalUI.showToast(message, 'error');
       } finally {
-        submitBtn.disabled = false;
-        submitBtn.textContent = isLoginMode ? '登录' : '注册';
+        submit.disabled = false;
+        submit.textContent = isLoginMode ? '登录' : '注册';
       }
     };
 
@@ -9801,7 +9521,7 @@
   <script src="./js/icons.js?v=2026103001"></script>
   <script src="./js/study-recent.js?v=2026103001"></script>
   <script src="./js/compact-nav.js?v=2026110301"></script>
-  <script src="./js/home-app.js?v=2026110301"></script>
+  <script src="./js/home-app.js?v=2026112716"></script>
 </body>
 
 </html>

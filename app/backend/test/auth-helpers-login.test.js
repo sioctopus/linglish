@@ -13,7 +13,7 @@ test('login pages remember the account and can stay signed in together', () => {
   }
   assert.match(mobile, /autocomplete="username"/);
   assert.match(mobile, /autocomplete="current-password"/);
-  assert.match(home, /session: result\.session/);
+  assert.match(home, /await manager\?\.saveLogin\(session, true\)/);
   assert.doesNotMatch(desktop, /localStorage\.setItem\(\s*['"]password['"]/);
   assert.doesNotMatch(mobile, /localStorage\.setItem\(\s*['"]password['"]/);
 });

@@ -143,7 +143,7 @@
     return root.LxCompactNav.mount({
       bar,
       keep: ['.logo'],
-      hide: ['#nav-links', '#guest-actions', '#user-display-name', '#level-switch'],
+      hide: ['#nav-links', '#guest-actions', '#user-display-name'],
       sheet: ['#nav-workbench-link', '#vip-badge', '#logout-btn'],
     });
   }
