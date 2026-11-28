@@ -16,7 +16,9 @@ flowchart LR
     Domain --> Cache["Redis / local caches"]
     WS["Group chat WebSocket"] --> Store
     Jobs["Scheduled jobs"] --> Domain
-    HTTP -. "current dependency" .-> Reader["Frontend reader rule modules"]
+    Web --> Rules["Shared learning rules"]
+    HTTP --> Rules
+    Domain --> Rules
 ```
 
 ## Module boundaries
@@ -24,6 +26,7 @@ flowchart LR
 | Surface | Entry and module ownership | Integration contracts |
 | --- | --- | --- |
 | Web | `app/frontend` HTML documents choose a device layout and load page scripts. `js/video-reader`, `js/practice-session`, `js/game` and `js/workbench` own the workflows. Shared theme tokens are in `styles/tokens.css`, alongside mobile CSS modules and older page styles. | Directly served JS and CSS, browser globals and ES modules. Script order, asset URLs, cache versions and mobile/desktop routes are observable behavior. |
+| Shared learning rules | `app/shared/learning` owns caption grouping, sentence analysis and the first-lesson progress/segment identity contract. | CommonJS exports and existing versioned browser script URLs. |
 | HTTP | `app/backend/server.js` applies middleware and dispatches ordered `register*Routes` handlers. Routes translate between HTTP and domain/service calls. | Raw Node request/response, explicit handled booleans, CORS, streaming and client-specific payloads. `docs/api/openapi.yaml` covers early routes. |
 | Backend services | `app/backend/services` owns workflows and policy, including media access and publication, learning plans, vocabulary, entitlement and provider integration. `ai-services` contains roleplay, retrieval and related AI logic. | Services call the data-store facade and provider adapters. Several routes still query the facade directly. |
 | Persistence | `app/backend/data-store.js` provides the public data-store import. `data-store/index.js` composes query groups. `data-store/core.js` configures the connection pool and startup. | Query modules and `docs/db/migrations` own persisted fields and migrations. Startup has auxiliary table initialization. |
@@ -37,7 +40,7 @@ flowchart LR
 | --- | --- | --- |
 | Account, revocation and roles | PostgreSQL through backend auth service and middleware. | Web uses `js/auth-manager.js` plus existing storage/cookie readers. Expo uses `services/session.ts` and SecureStore. Extension storage and bridge have independent lifetimes. |
 | Media and vocabulary | Database and uploaded files on the backend. Video access/publication policies and entitlement services enforce visibility and limits. | Web and native can keep cached metadata and local UI state. Access decisions stay on the backend. |
-| Web lesson, captions and controls | Reader/practice page controllers hold active cue, playback and recording state. `first-lesson-progress.js` defines subject-scoped browser storage for the guided flow. | Resume must match the learner and video. First-lesson data is consumed by backend assessment too. |
+| Web lesson, captions and controls | Reader/practice page controllers hold active cue, playback and recording state. The shared `first-lesson-progress.js` owns identity and the progress record format, with storage injected by the reader. | Resume must match the learner and video. First-lesson data is consumed by backend assessment too. |
 | Starter session | `js/starter-sentence.js` owns the daily local counter and sentence sequence. `today.html` binds UI and speech recognition. | Progress carries across same-browser login. Analytics distinguish self-report and speech recognition. |
 | Native study progress | `app/mobile/src/services/repository.ts` stores local progress. Course catalog and session models are in `content` and `core`. | Saved words and review can sync with backend. The current on-device progress contract remains local. |
 | Review scheduling | Backend vocabulary routes reach both legacy scheduling and SM-2 through `srs-bridge.js`. Native also shows locally cached due dates. | Review rows, due times and explicit `SRS_ENGINE` deployment configuration need compatibility evidence before consolidation. |
@@ -48,7 +51,7 @@ flowchart LR
 
 A syntax scan on public baseline `b054e45` and native `a824789` counted literal local imports, exports, `require`, HTML script/style references and CSS imports. It excluded tests, build scripts, vendor files and media. The counts are 173 backend modules with 504 local edges, 310 web files with 779 local edges, 8 extension files with 3 local edges, and 65 native files with 183 local edges. No strongly connected components with dependency cycles were identified in that explicit graph. Inline scripts, browser-global lookup, runtime dependency injection and computed paths still need an audit.
 
-Three runtime imports cross from the backend into the frontend reader implementation: `routes/content.js` requires sentence segmentation and first-lesson progress, and `services/coaching.js` requires sentence analysis. Backend static serving, asset compilation and tests also read frontend files by design. The browser graph resolves `/env.js` at runtime. Native images and fonts are bundled beyond the source graph.
+The baseline had three runtime imports from the backend into the frontend reader. All three now live under `app/shared/learning`. The dependency gate rejects new backend route/service imports from the frontend reader directory. Backend static serving, asset compilation and tests also read frontend files by design. The browser graph resolves `/env.js` at runtime. Native images and fonts are bundled beyond the source graph.
 
 The backend uses CommonJS, Node's built-in HTTP server, PostgreSQL / `pg`, Redis-compatible cache clients and `node:test`. The web serves HTML/CSS with classic scripts and ES modules. The extension uses Manifest V3 messaging. The native client uses Expo, React Native, TypeScript, native modules and platform-specific config. Playwright covers web behavior and device sizes. Backend tests optionally use disposable PostgreSQL or Docker. Native JS and Android/JVM checks run separately on the native branch.
 

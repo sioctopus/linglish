@@ -3,11 +3,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const modulePath = path.resolve(__dirname, '../../frontend/js/video-reader/first-lesson-progress.js');
+const modulePath = path.resolve(__dirname, '../../shared/learning/first-lesson-progress.js');
 const { readPage } = require('./helpers/page-source');
 const mobileMainPath = path.resolve(__dirname, '../../frontend/js/video-reader/main.js');
 const proControlsPath = path.resolve(__dirname, '../../frontend/js/video-reader/pro-controls.js');
-const sentenceSegments = require('../../frontend/js/video-reader/sentence-segments');
+const sentenceSegments = require('../../shared/learning/sentence-segments');
 
 function memoryStorage(initial = {}) {
   const values = new Map(Object.entries(initial).map(([key, value]) => [key, String(value)]));

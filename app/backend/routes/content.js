@@ -10,8 +10,8 @@ const { removeFileSafe } = require('../utils/file-utils');
 const { sendJson, sendError, mapErrorToStatus } = require('../middleware/error-handler');
 const { authenticate, optionalAuth } = require('../middleware/auth');
 const { handleFileUpload, cleanupFile } = require('../upload-handler');
-const sentenceSegments = require('../../frontend/js/video-reader/sentence-segments');
-const firstLessonProgress = require('../../frontend/js/video-reader/first-lesson-progress');
+const sentenceSegments = require('../../shared/learning/sentence-segments');
+const firstLessonProgress = require('../../shared/learning/first-lesson-progress');
 const { canAccessVideoResource } = require('../services/video-access-policy');
 
 // Constants for speaker resolution

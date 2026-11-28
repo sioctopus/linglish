@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { createFirstLessonReadiness } = require('../../frontend/js/video-reader/first-lesson-readiness');
-const sentenceSegments = require('../../frontend/js/video-reader/sentence-segments');
+const sentenceSegments = require('../../shared/learning/sentence-segments');
 const { readPage } = require('./helpers/page-source');
 
 const readerHtml = readPage('video-reader-desktop.html');

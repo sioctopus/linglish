@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const progress = require('../../frontend/js/video-reader/first-lesson-progress');
+const progress = require('../../shared/learning/first-lesson-progress');
 const goals = require('../../frontend/js/video-reader/first-lesson-goal');
 const segmentIds = (videoId, segments) => segments.map((segment, index) => progress.stableSegmentId(videoId, segment, index));
 

@@ -7,7 +7,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const { chromium, devices } = require('playwright');
-const { injectDeviceAdapt } = require('../routes/static');
+const { injectDeviceAdapt, registerStaticRoutes } = require('../routes/static');
 
 const frontend = path.resolve(__dirname, '../../frontend');
 const output = process.env.RESPONSIVE_SCREENSHOTS || path.join(os.tmpdir(), 'linglish-responsive-shots');
@@ -38,10 +38,20 @@ before(async () => {
         res.end(bytes.subarray(start, end + 1));
         return;
       }
-      const file = path.resolve(frontend, '.' + new URL(req.url, 'http://local').pathname);
+      const url = new URL(req.url, 'http://local');
+      const file = path.resolve(frontend, '.' + url.pathname);
       if (!file.startsWith(frontend + path.sep)) { res.writeHead(404).end(); return; }
       const ext = path.extname(file);
-      const bytes = await fs.readFile(file);
+      const bytes = await fs.readFile(file).catch(error => {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+      });
+      if (!bytes) {
+        if (!url.pathname.startsWith('/js/') || !await registerStaticRoutes(url.pathname, req, res, url)) {
+          res.writeHead(404).end();
+        }
+        return;
+      }
       res.setHeader('Content-Type', { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png' }[ext] || 'application/octet-stream');
       res.end(ext === '.html' ? injectDeviceAdapt(bytes.toString(), file) : bytes);
     } catch (_) { res.writeHead(404).end(); }
@@ -106,6 +116,11 @@ for (const [width, height] of [[360, 640], [375, 667], [393, 852], [820, 1180], 
       await page.goto(origin + '/' + target, { waitUntil: 'load' });
       if (name === 'home') await page.waitForFunction(() => document.querySelector('#user-display-name')?.textContent.includes('Demo Learner'));
       else if (name === 'reader') {
+        assert.equal(await page.evaluate(() => typeof window.LinglishSentenceSegments?.toDisplayedSentences), 'function');
+        assert.equal(await page.evaluate(() => typeof window.LinglishFirstLessonProgress?.stableSegmentId), 'function');
+        if (width >= 1024) {
+          assert.equal(await page.evaluate(() => typeof window.LinglishSentenceAnalysis?.analyze), 'function');
+        }
         await page.locator(width <= 1023 ? '.mobile-transcript-item' : '#transcript-list .seg').first().waitFor({ state: 'attached' });
         await page.waitForFunction(() => Array.from(document.querySelectorAll('video')).some(v => v.duration >= 12), null, { timeout: 5000 }).catch(async () => {
           const actual = await page.locator('video').evaluateAll(videos => videos.map(v => ({ src: v.currentSrc, duration: v.duration, error: v.error?.message })));

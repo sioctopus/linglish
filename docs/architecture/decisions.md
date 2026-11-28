@@ -21,3 +21,13 @@ The JSON response helpers repeated stream guards, header dispatch and serializat
 We considered normalizing all envelopes and headers together or consolidating the transport alone. The latter keeps client contracts stable while exposing the policy differences. `middleware/error-handler.js` now owns one writer. Existing `sendJson` and `sendError` continue to mark the route handled even when the stream is closed. Route writers that previously returned false on closure still do so. The media writer keeps deferred headers, and specialized headers and envelopes stay with their routes.
 
 The writer is for API JSON. Served documents such as the pretty-printed plugin manifest keep their text/HEAD and Content-Length contract. Tests cover stream closure, status/body/header values, late header mutation on a real response and direct API serialization patterns.
+
+## 003. Shared sentence rules live outside the reader UI
+
+**Status:** Implemented.
+
+Caption grouping, sentence analysis and first-lesson segment identity are used by Node routes/services and browser code. The progress model receives storage and clock dependencies from its callers. Keeping them in the reader directory leaks a UI implementation path into backend imports. Copying the rules would also let backend and browser behavior drift.
+
+All three modules moved byte-for-byte to `app/shared/learning`. Existing browser URL contracts still map to those files through the static route's exact allowlist. No generic URL exposes the shared filesystem directory. The existing globals, cache keys and API behavior are preserved. The integration test verifies GET/HEAD, cache headers, the served bytes and both runtime exports. The backend test suite disallows new direct imports from the reader directory.
+
+The progress model kept its public methods and storage format. Splitting segment identity into another browser script would introduce load-order and cache compatibility work without changing its existing single implementation. The storage adapter remains supplied by the web caller.
