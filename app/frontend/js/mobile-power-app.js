@@ -29,74 +29,6 @@
     return '';
   })();
 
-  function persistTokenCache(token) {
-    if (!token) return;
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem('linglish_token', token);
-        localStorage.setItem('authToken', token);
-      }
-    } catch (_) { }
-    try {
-      if (typeof sessionStorage !== 'undefined') {
-        sessionStorage.setItem('linglish_token', token);
-        sessionStorage.setItem('authToken', token);
-      }
-    } catch (_) { }
-  }
-
-  function resolveExistingToken() {
-    const returnWithCache = (t) => {
-      if (!t) return null;
-      persistTokenCache(t);
-      return t;
-    };
-
-    try {
-      if (typeof localStorage !== 'undefined') {
-        const t = localStorage.getItem('linglish_token') || localStorage.getItem('authToken');
-        if (t) return returnWithCache(t);
-      }
-    } catch (_) { }
-
-    try {
-      if (typeof sessionStorage !== 'undefined') {
-        const t = sessionStorage.getItem('linglish_token') || sessionStorage.getItem('authToken');
-        if (t) return returnWithCache(t);
-      }
-    } catch (_) { }
-
-    try {
-      const am = (typeof window !== 'undefined' && window.authManager) ? window.authManager : null;
-      if (am && typeof am.getUserInfo === 'function') {
-        const info = am.getUserInfo();
-        if (info && info.token) return returnWithCache(info.token);
-      }
-      if (am && typeof am.getToken === 'function') {
-        const t = am.getToken();
-        if (t) return returnWithCache(t);
-      }
-    } catch (_) { }
-
-    try {
-      if (typeof window !== 'undefined' && window.AuthManager && typeof window.AuthManager.getToken === 'function') {
-        const t = window.AuthManager.getToken();
-        if (t) return returnWithCache(t);
-      }
-    } catch (_) { }
-
-    try {
-      if (typeof document !== 'undefined') {
-        const match = document.cookie.match(/(?:^|;\s*)(linglish_token|authToken)=([^;]+)/);
-        if (match && match[2]) {
-          return returnWithCache(decodeURIComponent(match[2]));
-        }
-      }
-    } catch (_) { }
-
-    return null;
-  }
-
   // ===== Audio Manager =====
   class AudioManager {
     constructor() {
@@ -1375,7 +1307,7 @@
       deepCard.innerHTML = window.DeepAnalysis.renderLoading();
       const apiBase = (typeof API_BASE !== 'undefined' ? API_BASE : '') || '';
       const getHdrs = () => {
-        const tok = this.app && this.app.token ? this.app.token : (localStorage.getItem('linglish_token') || '');
+        const tok = this.app?.token || '';
         return tok ? { 'Authorization': 'Bearer ' + tok } : {};
       };
       const opts = forceRefresh ? { refresh: true } : undefined;
@@ -1423,9 +1355,6 @@
         if (response.status === 401) {
           console.warn('[VocabList] Token expired');
           this.placeholderEl.classList.add('hidden');
-          if (this.app.authManager && this.app.authManager.logout) {
-            this.app.authManager.logout();
-          }
           return;
         }
 
@@ -1662,7 +1591,7 @@
 
       // Silently prefetch deep analysis in background so it's instant when user switches tab
       if (window.DeepAnalysis) {
-        const _tok = this.app && this.app.token ? this.app.token : (localStorage.getItem('linglish_token') || '');
+        const _tok = this.app?.token || '';
         const _apiBase = (typeof API_BASE !== 'undefined' ? API_BASE : '') || '';
         window.DeepAnalysis.load(lemma, _apiBase, () => (_tok ? { 'Authorization': 'Bearer ' + _tok } : {}))
           .catch(() => {});
@@ -2110,7 +2039,6 @@
   // ===== Main App =====
   class VocabularyApp {
     constructor() {
-      this.token = null;
       this.currentTab = 'my';
       this.currentFilterState = '';
       this.hardFirstMode = false;
@@ -2122,16 +2050,11 @@
     }
 
     async init() {
-      // Get token - localStorage should be immediately available
-      this.token = this.readToken();
-
       if (!this.token) {
         console.error('[VocabApp] No token found, cannot initialize');
         console.log('[VocabApp] Please ensure you are logged in');
         return;
       }
-
-      console.log('[VocabApp] Initialized with token, length:', this.token.length);
 
       // Initialize managers
       this.listManager = new VocabularyListManager(this);
@@ -2140,7 +2063,8 @@
       console.log('[VocabApp] Managers initialized');
 
       // Initialize UI
-      await this.initUI();
+      this.initUI();
+      void this.updateUserInfo();
 
       console.log('[VocabApp] UI initialized');
 
@@ -2170,20 +2094,11 @@
       } catch (_) { }
     }
 
-    readToken() {
-      const token = resolveExistingToken();
-      if (token) {
-        console.log('[VocabApp] Token resolved for session');
-        return token;
-      }
-      console.error('[VocabApp] No token found in any source');
-      return null;
+    get token() {
+      return window.AuthManager?.getToken() || null;
     }
 
-    async initUI() {
-      // User info
-      await this.updateUserInfo();
-
+    initUI() {
       // Filter buttons
       this.bindFilterControls();
 
@@ -2222,21 +2137,15 @@
         const userNameEl = document.getElementById('mobile-user-name');
         const vipBadgeEl = document.getElementById('mobile-vip-badge');
 
-        // Safely get authManager reference
-        let authManager = null;
-        try {
-          authManager = window.authManager;
-        } catch (_) {
-          // Ignore if authManager is not accessible
-        }
-
-        if (userInfoEl && authManager && typeof authManager.isAuthenticated === 'function' && authManager.isAuthenticated()) {
+        const token = this.token;
+        if (userInfoEl && token) {
           const res = await fetch(`${API_BASE}/users/me`, {
-            headers: { 'Authorization': `Bearer ${this.token}` }
+            headers: { 'Authorization': `Bearer ${token}` }
           });
 
           if (res.ok) {
             const user = await res.json();
+            if (token !== this.token) return;
             let displayName = 'User';
             if (user.username) {
               displayName = user.username;
@@ -2397,9 +2306,7 @@
     initAttempts++;
     console.log(`[VocabApp] Initializing app... (attempt ${initAttempts})`);
 
-    // Check if token exists in any storage (authManager/localStorage/session/cookie)
-    const token = resolveExistingToken();
-    if (!token) {
+    if (!window.AuthManager?.getToken()) {
       if (initAttempts < MAX_INIT_ATTEMPTS) {
         console.log('[VocabApp] No token yet, retrying in 100ms');
         setTimeout(initApp, 100);

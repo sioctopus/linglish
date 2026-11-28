@@ -43,3 +43,9 @@ The backend suite passed 1,510 tests with 36 environment-dependent skips. The lo
 Unified access alias, tier, read, write and removal policy inside `AuthManager`. Blocking startup and asynchronous login now use the same private writer. Startup remains synchronous. Account switches still clear the media session before accepting the next token. The new tests exercised the previous manager as a characterization baseline and passed with the consolidated manager. The revision check covers 89 script and preload references in 87 HTML files.
 
 The backend suite passed 1,514 tests with 36 skipped, and all 45 browser checks passed. The next slice is consumer ownership. The mobile account adapter duplicates the credential read and sign-out, and mobile vocabulary copies session-scoped credentials into persistent storage.
+
+## Batch 7. Mobile account lifecycle
+
+The mobile guard, Arena, Explore and Vocabulary Power now receive access credentials through `AuthManager`. The guard waits for readiness, supports layout previews and delegates sign-out before clearing auxiliary display preferences. Vocabulary Power no longer duplicates or promotes credentials across storage tiers. Account profile lookup runs separately from vocabulary controls and list loading.
+
+The loopback browser checks session-only startup, a suspended profile request, access rotation and a single refresh revocation and media cleanup on sign-out. The independent review verified the load order on all nine adapter pages. The backend suite passed 1,518 tests with 36 skipped. All 46 browser checks passed. Next, migrate the remaining page-specific mobile credential reads in Today, League, Treasure, Stats, More and the older vocabulary page.

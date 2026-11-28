@@ -61,3 +61,13 @@ Access data used two writers, two readers and separate clear paths. We considere
 Both call the same private writer. Reads and deletes share the same enabled tiers and access aliases. Existing local, session, cookie and memory ordering, remember behavior and expiration handling are covered by tests. Both alias names still have real consumers and are part of the stored compatibility format. Refresh and device records have different lifetimes and retain their own policies. The old public storage-only method had one internal caller and was removed.
 
 All script and preload references to the manager share a new immutable revision. Tests enforce revision consistency and exercise startup, ordinary rotation, inaccessible storage and account switching.
+
+## 007. The mobile page guard delegates session operations
+
+**Status:** Implemented for the guard, Explore, Arena and Vocabulary Power.
+
+The mobile guard initialized a second credential reader and sign-out path. Vocabulary Power cached its own access value and copied session-scoped credentials to permanent storage. Keeping these fallbacks would allow mobile UI to bypass startup refresh, forget the remember preference and leave a server session alive after sign-out.
+
+These pages use `window.AuthManager` for access and credential clearing. The mobile guard keeps the login destination, layout preview and cleanup of auxiliary account display fields. Explore's early header runs before that guard's deferred script and reaches the manager directly. Vocabulary Power follows the active credential and resolves the profile when authenticated.
+
+Tests enforce the boundary for the four migrated consumers. A loopback browser case follows a non-remembered session through vocabulary initialization, token rotation and sign-out. It checks refresh revocation and media session cleanup before redirect.

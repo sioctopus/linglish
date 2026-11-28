@@ -250,7 +250,7 @@
   <script src="./global-ui.js?v=2026110301"></script>
   <script src="./guest-check.js?v=1" defer></script>
   <script src="./auth-helpers.js?v=2026103001" defer></script>
-  <script src="./mobile-auth.js?v=2026103001" defer></script>
+  <script src="./mobile-auth.js?v=2026112703" defer></script>
   <script src="./feedback.js?v=1" defer></script>
   <script src="./video-tag-system.js?v=20251223"></script>
   <style>
@@ -1365,49 +1365,6 @@
 
   <script>
     // Safe storage access helpers (防止隐私设置阻止 storage 访问)
-    const safeStorage = {
-      set: function (storage, key, value) {
-        try {
-          if (storage && typeof storage.setItem === 'function') {
-            storage.setItem(key, value);
-            return true;
-          }
-        } catch (e) {
-          console.warn('[Storage] Failed to set:', key, e.message);
-        }
-        return false;
-      },
-      get: function (storage, key) {
-        try {
-          if (storage && typeof storage.getItem === 'function') {
-            return storage.getItem(key);
-          }
-        } catch (e) {
-          console.warn('[Storage] Failed to get:', key, e.message);
-        }
-        return null;
-      },
-      remove: function (storage, key) {
-        try {
-          if (storage && typeof storage.removeItem === 'function') {
-            storage.removeItem(key);
-            return true;
-          }
-        } catch (e) {
-          console.warn('[Storage] Failed to remove:', key, e.message);
-        }
-        return false;
-      },
-      // 清理所有认证相关数据
-      clearAuth: function () {
-        const keys = ['authToken', 'linglish_token', 'userEmail', 'is_guest', 'guest_id', 'isGuest'];
-        keys.forEach(key => {
-          this.remove(localStorage, key);
-          this.remove(sessionStorage, key);
-        });
-      }
-    };
-
     // Haptic Feedback Helper
     const triggerHaptic = () => {
       if (navigator.vibrate) navigator.vibrate(10);
@@ -1833,40 +1790,6 @@
 
     const API_BASE = resolveApiBase();
 
-    function getAuthToken() {
-      try {
-        if (typeof authManager !== 'undefined' && authManager && typeof authManager.getUserInfo === 'function') {
-          const info = authManager.getUserInfo();
-          if (info && info.token) return info.token;
-        }
-      } catch (_) { }
-      try {
-        if (typeof authManager !== 'undefined' && authManager && typeof authManager.getToken === 'function') {
-          const t = authManager.getToken();
-          if (t) return t;
-        }
-      } catch (_) { }
-      try {
-        if (typeof window !== 'undefined' && window.AuthManager && typeof window.AuthManager.getToken === 'function') {
-          const t = window.AuthManager.getToken();
-          if (t) return t;
-        }
-      } catch (_) { }
-      try {
-        const ls = (typeof localStorage !== 'undefined') ? (localStorage.getItem('linglish_token') || localStorage.getItem('authToken')) : null;
-        if (ls) return ls;
-        const ss = (typeof sessionStorage !== 'undefined') ? (sessionStorage.getItem('linglish_token') || sessionStorage.getItem('authToken')) : null;
-        if (ss) return ss;
-      } catch (_) { }
-      try {
-        if (typeof document !== 'undefined') {
-          const match = document.cookie.match(/(?:^|;\s*)(linglish_token|authToken)=([^;]+)/);
-          if (match && match[2]) return decodeURIComponent(match[2]);
-        }
-      } catch (_) { }
-      return null;
-    }
-
     function escapeHtml(input = '') {
       return String(input)
         .replace(/&/g, '&amp;')
@@ -2068,7 +1991,7 @@
       }
 
       const userInfo = authManager.getUserInfo();
-      const token = (userInfo && userInfo.token) || getAuthToken();
+      const token = userInfo.token;
       const isGuest = userInfo && userInfo.isGuest;
 
       console.log('[Mobile Explore] Auth status:', {
@@ -2109,11 +2032,8 @@
             // If 401, token is invalid/expired - clear it and redirect to login
             if (res.status === 401) {
               console.warn('[Mobile Explore] Token expired or invalid, clearing auth data...');
-              // Clear all possible token storage locations
-              safeStorage.clearAuth();
-
               alert('登录已过期，请重新登录');
-              window.location.href = 'mobile-auth.html';
+              await authManager.logout();
             }
           }
         } catch (err) {
@@ -2466,7 +2386,7 @@
         if (!window.VideoTagSystem || !Array.isArray(videoList) || !videoList.length) return;
         const ids = Array.from(new Set(videoList.map(v => v && v.id).filter(Boolean)));
         if (!ids.length) return;
-        const tokenForTags = token || getAuthToken() || window.token || localStorage.getItem('linglish_token') || sessionStorage.getItem('linglish_token');
+        const tokenForTags = authManager.getToken();
         if (!tokenForTags) return;
         const tagApiBase = (() => {
           const base = API_BASE || '';
@@ -2712,7 +2632,7 @@
         try { const t = document.createElement('div'); t.style.cssText = 'position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:rgba(0,0,0,.75);color:#fff;padding:10px 14px;border-radius:12px;font-size:14px;z-index:2000;'; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 1600); } catch (_) { }
       }
       function getToken() {
-        try { return authManager && authManager.getUserInfo && (authManager.getUserInfo().token); } catch (_) { return null; }
+        return authManager.getToken();
       }
       async function fetchVocabDetail(lemma) {
         const token = getToken(); if (!token) throw new Error('未登录');
@@ -3254,7 +3174,7 @@
               renderTagManager();
               renderTagFilters(window.state ? window.state.videos : []);
               if (typeof tagSystem.savePreferencesToServer === 'function') {
-                const token = window.token || localStorage.getItem('linglish_token') || sessionStorage.getItem('linglish_token');
+                const token = window.AuthManager?.getToken();
                 tagSystem.savePreferencesToServer(API_BASE, token);
               }
             });
@@ -3268,7 +3188,7 @@
               renderTagManager();
               renderTagFilters(window.state ? window.state.videos : []);
               if (typeof tagSystem.savePreferencesToServer === 'function') {
-                const token = window.token || localStorage.getItem('linglish_token') || sessionStorage.getItem('linglish_token');
+                const token = window.AuthManager?.getToken();
                 tagSystem.savePreferencesToServer(API_BASE, token);
               }
             });
@@ -3282,7 +3202,7 @@
               if (alias === null) return;
               tagSystem.setAlias(id, alias);
               if (typeof tagSystem.savePreferencesToServer === 'function') {
-                const token = window.token || localStorage.getItem('linglish_token') || sessionStorage.getItem('linglish_token');
+                const token = window.AuthManager?.getToken();
                 tagSystem.savePreferencesToServer(API_BASE, token);
               }
               renderTagManager();
@@ -3326,7 +3246,7 @@
                 // Prevent double clicks while the async work runs in the background
                 btn.disabled = true;
 
-                const token = window.token || localStorage.getItem('linglish_token') || sessionStorage.getItem('linglish_token');
+                const token = window.AuthManager?.getToken();
 
                 // Attempt to delete from both server and local storage to ensure robustness
                 const promises = [];
@@ -3378,7 +3298,7 @@
                 const tagId = btn.dataset.tagId;
                 const pinned = tagSystem.togglePin(tagId);
                 if (typeof tagSystem.savePreferencesToServer === 'function') {
-                  const token = window.token || localStorage.getItem('linglish_token') || sessionStorage.getItem('linglish_token');
+                  const token = window.AuthManager?.getToken();
                   tagSystem.savePreferencesToServer(API_BASE, token);
                 }
                 showToast(pinned ? '已置顶' : '取消置顶');
@@ -3399,7 +3319,7 @@
 
             let tag = null;
             if (tagSystem.createPersonalTag) {
-              const token = window.token || localStorage.getItem('linglish_token') || sessionStorage.getItem('linglish_token');
+              const token = window.AuthManager?.getToken();
               tag = await tagSystem.createPersonalTag(API_BASE, token, name, icon);
             } else {
               tag = tagSystem.addCustomTag(name, icon);
@@ -3509,7 +3429,7 @@
 
         async function loadVideoTagsFromServer(videoId) {
           try {
-            const tokenSave = window.token || localStorage.getItem('linglish_token') || sessionStorage.getItem('linglish_token');
+            const tokenSave = window.AuthManager?.getToken();
             if (typeof tagSystem.syncVideoTagsFromServer === 'function') {
               await tagSystem.syncVideoTagsFromServer(API_BASE, tokenSave, [videoId], { force: true });
             } else {
@@ -3541,7 +3461,7 @@
               if (t.scope === 'personal' || t.custom) personalIds.push(id);
               else globalIds.push(id);
             });
-            const tokenSave = window.token || localStorage.getItem('linglish_token') || sessionStorage.getItem('linglish_token');
+            const tokenSave = window.AuthManager?.getToken();
             await fetch(`${API_BASE}/videos/${videoId}/tags`, {
               method: 'POST',
               headers: { 'Authorization': `Bearer ${tokenSave}`, 'Content-Type': 'application/json' },
@@ -3673,27 +3593,6 @@
           } catch (_) { }
         };
 
-        // Prefer fresher session tokens; avoid stale guest tokens lingering in localStorage
-        const readToken = () => {
-          const sessionToken = sessionStorage.getItem('linglish_token') || sessionStorage.getItem('authToken');
-          const localToken = localStorage.getItem('linglish_token') || localStorage.getItem('authToken');
-          const isGuest =
-            localStorage.getItem('is_guest') === 'true' ||
-            sessionStorage.getItem('is_guest') === 'true' ||
-            localStorage.getItem('isGuest') === 'true' ||
-            sessionStorage.getItem('isGuest') === 'true';
-
-          // If we have a session token, treat it as the current login and clear guest flags
-          if (sessionToken) {
-            clearGuestFlags();
-            return sessionToken;
-          }
-
-          // Only fall back to local token when not marked as guest
-          if (localToken && !isGuest) return localToken;
-          return localToken || null;
-        };
-
         const guestCheckFlags = {
           localStorage_is_guest: localStorage.getItem('is_guest'),
           sessionStorage_is_guest: sessionStorage.getItem('is_guest'),
@@ -3717,7 +3616,7 @@
 
         console.log('[Mobile Explore Header] Guest check:', { isGuestMode, guestCheckFlags });
 
-        const token = readToken();
+        const token = window.AuthManager?.getToken();
 
         const vipBadgeEl = document.getElementById('mobile-vip-badge');
         if (vipBadgeEl) {

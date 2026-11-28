@@ -99,7 +99,7 @@ test('backend auth failures and share feedback logs expose no credential value',
 
 test('logout and account-switch paths clear the media cookie through the shared client', () => {
   const mobileManager = read('frontend/mobile-auth.js');
-  assert.match(mobileManager, /logout\(\)[\s\S]*?LinglishMediaSession[\s\S]*?clear\(/);
+  assert.match(mobileManager, /logout\(\)[\s\S]*?window\.AuthManager\?\.clearToken\(/);
 
   const authManager = read('frontend/js/auth-manager.js');
   assert.match(authManager, /setToken[\s\S]*?clearMediaSession/);

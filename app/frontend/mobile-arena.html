@@ -132,7 +132,7 @@
   <link rel="stylesheet" href="./styles/tokens.css?v=3">
   <link rel="stylesheet" href="./styles/icons.css?v=2026103001">
   <link rel="stylesheet" href="./mobile-styles.css?v=2026103001">
-  <script src="./mobile-auth.js?v=2026103001"></script>
+  <script src="./mobile-auth.js?v=2026112703"></script>
   <script src="./guest-check.js"></script>
   <script src="./auth-helpers.js?v=2026103001"></script>
   <script src="./i18n.js?v=2026103001"></script>
@@ -1057,15 +1057,7 @@
       const aiScenarioList = document.getElementById('ai-scenario-list');
       const aiScenarioStatus = document.getElementById('ai-scenario-status');
 
-      const getArenaToken = () => {
-        try {
-          if (typeof authManager !== 'undefined' && typeof authManager.getToken === 'function') {
-            return authManager.getToken() || '';
-          }
-        } catch (_) { }
-        return localStorage.getItem('authToken') || sessionStorage.getItem('authToken')
-          || localStorage.getItem('linglish_token') || sessionStorage.getItem('linglish_token') || '';
-      };
+      const getArenaToken = () => authManager.getToken() || '';
 
       const detectArenaGuest = () => LinglishRoleplayEntrypoints.detectGuest({
         authManager: typeof authManager !== 'undefined' ? authManager : null,
@@ -1120,25 +1112,7 @@
       const incomingScenarioTheme = new URLSearchParams(window.location.search).get('theme') || '';
 
       function clearArenaAuth() {
-        try {
-          if (window.AuthManager && typeof window.AuthManager.clearToken === 'function') {
-            window.AuthManager.clearToken();
-            return;
-          }
-          if (typeof authManager !== 'undefined' && typeof authManager.safeRemove === 'function') {
-            ['authToken', 'linglish_token'].forEach((key) => {
-              authManager.safeRemove(localStorage, key);
-              authManager.safeRemove(sessionStorage, key);
-            });
-            if (typeof authManager.clearGuestFlags === 'function') authManager.clearGuestFlags();
-            authManager.authToken = null;
-            return;
-          }
-        } catch (_) { }
-        ['authToken', 'linglish_token'].forEach((key) => {
-          try { localStorage.removeItem(key); } catch (_) { }
-          try { sessionStorage.removeItem(key); } catch (_) { }
-        });
+        window.AuthManager?.clearToken();
       }
 
       const aiCatalogController = LinglishRoleplayEntrypoints.createCatalogController({
@@ -1497,8 +1471,7 @@
 
     // League Preview Functions
     async function loadLeaguePreview() {
-      const token = localStorage.getItem('authToken') || sessionStorage.getItem('authToken')
-        || localStorage.getItem('linglish_token') || sessionStorage.getItem('linglish_token');
+      const token = authManager.getToken();
       const isGuest = typeof window.GuestCheck !== 'undefined'
         && typeof window.GuestCheck.isGuest === 'function'
         && window.GuestCheck.isGuest();

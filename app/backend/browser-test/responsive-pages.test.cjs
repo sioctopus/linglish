@@ -345,3 +345,65 @@ for (const [width, height] of [[360, 640], [1280, 800]]) {
     assert.equal(await page.locator('#starter-account').isVisible(), false);
   });
 }
+
+test('mobile vocabulary keeps the non-remembered session scoped and signs out through AuthManager', { timeout: 30000 }, async (t) => {
+  const context = await browser.newContext({ ...devices['iPhone 14'], serviceWorkers: 'block' });
+  t.after(() => context.close());
+  const makeCredential = exp => 'eyJhbGciOiJub25lIn0.' + Buffer.from(JSON.stringify({ sub: 'fixture', exp })).toString('base64url') + '.fixture';
+  const initial = makeCredential(4102444800);
+  const rotated = makeCredential(4102448400);
+  await context.addInitScript(({ origin, token }) => {
+    window.API_BASE = origin;
+    if (location.pathname !== '/mobile-power.html') return;
+    sessionStorage.setItem('authToken', token);
+    sessionStorage.setItem('linglish_refresh_token', 'fixture-refresh');
+  }, { origin, token: initial });
+
+  const revocations = [];
+  const mediaClears = [];
+  let finishProfile;
+  const pendingProfile = new Promise(resolve => { finishProfile = resolve; });
+  await context.route('**/*', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === '/auth/logout') revocations.push(request.postDataJSON());
+    if (url.pathname === '/auth/media-session' && request.method() === 'DELETE') mediaClears.push(request.method());
+    if (['fetch', 'xhr'].includes(request.resourceType()) && !/\.(js|css|html|json)$/.test(url.pathname)) {
+      if (url.pathname === '/users/me') {
+        await pendingProfile;
+        return route.fulfill({ json: { id: 7, username: 'Fixture Learner', membership_type: 'free', email_verified: true } });
+      }
+      return route.fulfill({ json: { items: [] } });
+    }
+    return route.continue();
+  });
+
+  const page = await context.newPage();
+  try {
+    const [list] = await Promise.all([
+      page.waitForRequest(req => new URL(req.url()).pathname === '/vocab', { timeout: 5000 }),
+      page.goto(origin + '/mobile-power.html'),
+    ]);
+    assert.equal(list.headers().authorization, 'Bearer ' + initial);
+  } finally {
+    finishProfile();
+  }
+  await page.waitForFunction(() => document.getElementById('mobile-user-name')?.textContent === 'Fixture Learner');
+  assert.deepEqual(await page.evaluate(() => [window.vocabApp.token, localStorage.getItem('authToken'), localStorage.getItem('linglish_token')]),
+    [initial, null, null]);
+  assert.deepEqual(await page.evaluate(async token => {
+    await AuthManager.setToken(token, false);
+    return [window.vocabApp.token, sessionStorage.getItem('linglish_token'), localStorage.getItem('linglish_token')];
+  }, rotated), [rotated, rotated, null]);
+
+  await Promise.all([
+    page.waitForURL('**/mobile-auth.html'),
+    page.evaluate(() => { void authManager.logout(); }),
+  ]);
+  assert.equal(revocations.length, 1);
+  assert.equal(revocations[0].refresh_token, 'fixture-refresh');
+  assert.equal(mediaClears.length, 1);
+  assert.deepEqual(await page.evaluate(() => ['authToken', 'linglish_token', 'linglish_refresh_token'].map(key => sessionStorage.getItem(key))),
+    [null, null, null]);
+});
