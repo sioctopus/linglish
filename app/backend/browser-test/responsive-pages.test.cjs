@@ -343,6 +343,40 @@ test('the first speaking lesson plays its own audio without a browser voice', { 
   assert.equal(resultEvent.visitor_id, click.visitor_id);
 });
 
+for (const guide of ['shadowing', 'interview', 'workplace']) {
+  test(`a new visitor can start the first lesson from the ${guide} guide`, { timeout: 15000 }, async t => {
+    const context = await browser.newContext({
+      viewport: { width: guide === 'shadowing' ? 1280 : 360, height: 800 },
+      serviceWorkers: 'block',
+    });
+    t.after(() => context.close());
+    await context.route('**/*', route => {
+      const request = route.request();
+      if (new URL(request.url()).origin !== origin) return route.abort();
+      if (request.method() !== 'GET') return route.fulfill({ json: { ok: true } });
+      return route.continue();
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(5000);
+    await page.goto(origin + '/' + guide + '.html');
+    const destination = `/today.html?from=guide_${guide}&starter=1`;
+    const entryLinks = page.locator('.nav-cta, .hero .btn-primary, .cta-section .btn-primary');
+    assert.deepEqual(await entryLinks.evaluateAll(links => links.map(link => link.getAttribute('href'))),
+      [destination, destination, destination]);
+    const visible = page.waitForRequest(request => request.method() === 'POST' &&
+      request.postDataJSON()?.event_name === 'starter_practice_view');
+    visible.catch(() => {});
+    await page.locator('.hero .btn-primary').click();
+    await page.waitForURL(url => url.pathname === '/today.html' && url.searchParams.get('starter') === '1');
+    const event = (await visible).postDataJSON();
+    assert.equal(event.properties.url, destination);
+    assert.equal(event.properties.mode, 'guest');
+    assert.ok(event.visitor_id);
+    await page.locator('#starter-line').waitFor();
+    assert.ok(await page.locator('#starter-translation').textContent());
+  });
+}
+
 for (const [width, height] of [[360, 640], [1280, 800]]) {
   test(`anonymous starter through existing-account recovery at ${width}px`, { timeout: 30000 }, async (t) => {
     const mobile = width < 768;
